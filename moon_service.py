@@ -8,6 +8,16 @@ import math
 from feedgen.feed import FeedGenerator
 from timezonefinder import TimezoneFinder
 import numpy as np
+import logging
+import sys
+
+# Configure logging for production
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
+    stream=sys.stdout
+)
+logger = logging.getLogger(__name__)
 
 app = Flask(__name__)
 
@@ -15,11 +25,13 @@ app = Flask(__name__)
 app.config['PREFERRED_URL_SCHEME'] = 'https'
 
 # Initialize ephemeris and timescale
+logger.info("Loading ephemeris data...")
 eph = load('de421.bsp')
 earth = eph['earth']
 moon = eph['moon']
 sun = eph['sun']
 ts = load.timescale()
+logger.info("Ephemeris data loaded successfully")
 
 def get_moon_distance(t):
     """Calculate the distance from Earth to Moon in kilometers."""
@@ -748,5 +760,17 @@ def api_rss():
     
     return Response(fg.rss_str(pretty=True), mimetype='application/rss+xml')
 
+# Error handlers for production
+@app.errorhandler(404)
+def not_found(error):
+    return jsonify({'error': 'Not found'}), 404
+
+@app.errorhandler(500)
+def internal_error(error):
+    logger.error(f"Internal server error: {error}")
+    return jsonify({'error': 'Internal server error'}), 500
+
 if __name__ == '__main__':
-    app.run(debug=True, host='0.0.0.0', port=5000)
+    # This block is only for development testing
+    # In production, gunicorn will import the app object directly
+    app.run(debug=False, host='0.0.0.0', port=5000)
