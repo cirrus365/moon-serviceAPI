@@ -1,12 +1,13 @@
 # moon_service.py
 from flask import Flask, request, jsonify, Response
 from skyfield.api import load, wgs84
-from skyfield import almanac
+from skyfield import almanac, eclipselib
 from datetime import datetime, timedelta, timezone
 import pytz
 import math
 from feedgen.feed import FeedGenerator
 from timezonefinder import TimezoneFinder
+import numpy as np
 
 app = Flask(__name__)
 
@@ -19,6 +20,102 @@ earth = eph['earth']
 moon = eph['moon']
 sun = eph['sun']
 ts = load.timescale()
+
+def get_moon_distance(t):
+    """Calculate the distance from Earth to Moon in kilometers."""
+    e = earth.at(t)
+    m = e.observe(moon)
+    distance_au = m.distance().au
+    distance_km = distance_au * 149597870.7  # Convert AU to km
+    return distance_km
+
+def find_moon_apsis(start_time, end_time, find_perigee=True):
+    """Find the next perigee or apogee within the given time range."""
+    # Sample every 6 hours to find extrema
+    num_samples = int((end_time - start_time).total_seconds() / (6 * 3600))
+    times = []
+    distances = []
+    
+    for i in range(num_samples):
+        sample_time = start_time + timedelta(hours=i * 6)
+        t = ts.utc(sample_time)
+        distance = get_moon_distance(t)
+        times.append(sample_time)
+        distances.append(distance)
+    
+    # Find local minima (perigee) or maxima (apogee)
+    extrema = []
+    for i in range(1, len(distances) - 1):
+        if find_perigee:
+            if distances[i] < distances[i-1] and distances[i] < distances[i+1]:
+                extrema.append((times[i], distances[i]))
+        else:
+            if distances[i] > distances[i-1] and distances[i] > distances[i+1]:
+                extrema.append((times[i], distances[i]))
+    
+    if extrema:
+        # Return the first extremum found
+        return extrema[0]
+    return None, None
+
+def is_supermoon(t, phase_data):
+    """
+    Determine if the current moon qualifies as a supermoon.
+    A supermoon occurs when a full moon coincides with the moon being 
+    within 90% of its closest approach to Earth.
+    """
+    # Check if it's near a full moon (within 98% illumination)
+    if phase_data['illumination'] < 98:
+        return False, None
+    
+    # Get current distance
+    current_distance = get_moon_distance(t)
+    
+    # Typical perigee is around 356,500 km, apogee around 406,700 km
+    # Supermoon threshold is typically < 360,000 km
+    supermoon_threshold = 360000
+    
+    if current_distance < supermoon_threshold:
+        return True, current_distance
+    
+    return False, current_distance
+
+def find_lunar_eclipses(start_time, end_time, observer_location=None):
+    """Find lunar eclipses in the given time range."""
+    t0 = ts.utc(start_time)
+    t1 = ts.utc(end_time)
+    
+    # Find lunar eclipses
+    t, y, details = eclipselib.lunar_eclipses(t0, t1, eph)
+    
+    eclipses = []
+    for time, eclipse_type in zip(t, y):
+        eclipse_datetime = time.utc_datetime().replace(tzinfo=timezone.utc)
+        
+        # Determine eclipse type
+        if eclipse_type == 0:
+            type_name = "Penumbral"
+        elif eclipse_type == 1:
+            type_name = "Partial"
+        else:
+            type_name = "Total"
+        
+        # Check visibility from observer location if provided
+        visible = True
+        if observer_location:
+            # Check if moon is above horizon at eclipse time
+            location = earth + observer_location
+            astro = location.at(time).observe(moon)
+            alt, _, _ = astro.apparent().altaz()
+            visible = alt.degrees > 0
+        
+        eclipses.append({
+            'time': eclipse_datetime,
+            'type': type_name,
+            'visible': visible
+        })
+    
+    return eclipses
 
 def get_moon_phase(t):
     """Calculate the moon phase for a given time."""
@@ -145,8 +242,10 @@ def index():
     <h1>Moon Service API</h1>
     <p>Available endpoints:</p>
     <ul>
-        <li><code>/api/v1/current?lat=LAT&lon=LON&tz=TIMEZONE</code> - Get current moon data</li>
-        <li><code>/api/v1/next?lat=LAT&lon=LON&tz=TIMEZONE</code> - Get next lunar events</li>
+        <li><code>/api/v1/current?lat=LAT&lon=LON&tz=TIMEZONE</code> - Get current moon data with distance and supermoon info</li>
+        <li><code>/api/v1/next?lat=LAT&lon=LON&tz=TIMEZONE</code> - Get next lunar events including eclipses</li>
+        <li><code>/api/v1/distance?lat=LAT&lon=LON&tz=TIMEZONE</code> - Get moon distance, perigee and apogee info</li>
+        <li><code>/api/v1/eclipses?lat=LAT&lon=LON&tz=TIMEZONE</code> - Get upcoming lunar eclipses</li>
         <li><code>/api/v1/rss?lat=LAT&lon=LON&tz=TIMEZONE</code> - RSS feed of lunar events</li>
     </ul>
     <p>Example: <a href="/api/v1/next?lat=40.7&lon=-74.0&tz=America/New_York">/api/v1/next?lat=40.7&lon=-74.0&tz=America/New_York</a></p>
@@ -183,6 +282,12 @@ def api_current():
     # Get current moon phase
     phase_data = get_moon_phase(t)
     
+    # Get moon distance
+    distance_km = get_moon_distance(t)
+    
+    # Check for supermoon
+    is_super, _ = is_supermoon(t, phase_data)
+    
     # Calculate moon position from observer's location
     location = earth + observer
     astro = location.at(t).observe(moon)
@@ -203,6 +308,12 @@ def api_current():
         'location': {'lat': lat, 'lon': lon},
         'phase': phase_data['phase'],
         'illumination': round(phase_data['illumination'], 1),
+        'distance': {
+            'kilometers': round(distance_km, 0),
+            'miles': round(distance_km * 0.621371, 0),
+            'earth_radii': round(distance_km / 6371, 2)
+        },
+        'is_supermoon': is_super,
         'altitude': alt.degrees,
         'azimuth': az.degrees,
         'today': {
@@ -214,6 +325,119 @@ def api_current():
     }
     
     return jsonify(response)
+
+@app.route('/api/v1/distance')
+def api_distance():
+    try:
+        lat = float(request.args.get('lat'))
+        lon = float(request.args.get('lon'))
+    except (TypeError, ValueError):
+        return jsonify({'error': 'Missing or invalid lat/lon'}), 400
+    
+    tz_name = request.args.get('tz', 'UTC')
+    
+    # Auto-detect timezone if not provided
+    if tz_name == 'UTC':
+        tf = TimezoneFinder()
+        detected_tz = tf.timezone_at(lat=lat, lng=lon)
+        if detected_tz:
+            tz_name = detected_tz
+    
+    try:
+        tz = pytz.timezone(tz_name)
+    except:
+        tz = pytz.UTC
+        tz_name = 'UTC'
+    
+    # Get current time and distance
+    now_utc = datetime.now(timezone.utc)
+    t = ts.utc(now_utc)
+    current_distance = get_moon_distance(t)
+    
+    # Find next perigee and apogee
+    search_end = now_utc + timedelta(days=30)
+    next_perigee_time, next_perigee_distance = find_moon_apsis(now_utc, search_end, find_perigee=True)
+    next_apogee_time, next_apogee_distance = find_moon_apsis(now_utc, search_end, find_perigee=False)
+    
+    response = {
+        'current': {
+            'distance_km': round(current_distance, 0),
+            'distance_miles': round(current_distance * 0.621371, 0),
+            'earth_radii': round(current_distance / 6371, 2)
+        },
+        'next_perigee': None,
+        'next_apogee': None
+    }
+    
+    if next_perigee_time:
+        local_perigee = next_perigee_time.astimezone(tz)
+        response['next_perigee'] = {
+            'utc_time': next_perigee_time.isoformat(),
+            'local_time': local_perigee.isoformat(),
+            'local_time_formatted': local_perigee.strftime('%Y-%m-%d %H:%M %Z'),
+            'distance_km': round(next_perigee_distance, 0),
+            'distance_miles': round(next_perigee_distance * 0.621371, 0)
+        }
+    
+    if next_apogee_time:
+        local_apogee = next_apogee_time.astimezone(tz)
+        response['next_apogee'] = {
+            'utc_time': next_apogee_time.isoformat(),
+            'local_time': local_apogee.isoformat(),
+            'local_time_formatted': local_apogee.strftime('%Y-%m-%d %H:%M %Z'),
+            'distance_km': round(next_apogee_distance, 0),
+            'distance_miles': round(next_apogee_distance * 0.621371, 0)
+        }
+    
+    return jsonify(response)
+
+@app.route('/api/v1/eclipses')
+def api_eclipses():
+    try:
+        lat = float(request.args.get('lat'))
+        lon = float(request.args.get('lon'))
+    except (TypeError, ValueError):
+        return jsonify({'error': 'Missing or invalid lat/lon'}), 400
+    
+    tz_name = request.args.get('tz', 'UTC')
+    
+    # Auto-detect timezone if not provided
+    if tz_name == 'UTC':
+        tf = TimezoneFinder()
+        detected_tz = tf.timezone_at(lat=lat, lng=lon)
+        if detected_tz:
+            tz_name = detected_tz
+    
+    try:
+        tz = pytz.timezone(tz_name)
+    except:
+        tz = pytz.UTC
+        tz_name = 'UTC'
+    
+    observer = wgs84.latlon(lat, lon)
+    
+    # Search for eclipses in the next 2 years
+    now_utc = datetime.now(timezone.utc)
+    search_end = now_utc + timedelta(days=730)
+    
+    eclipses = find_lunar_eclipses(now_utc, search_end, observer)
+    
+    eclipse_list = []
+    for eclipse in eclipses[:10]:  # Limit to next 10 eclipses
+        local_time = eclipse['time'].astimezone(tz)
+        eclipse_list.append({
+            'type': eclipse['type'],
+            'utc_time': eclipse['time'].isoformat(),
+            'local_time': local_time.isoformat(),
+            'local_time_formatted': local_time.strftime('%Y-%m-%d %H:%M %Z'),
+            'visible_from_location': eclipse['visible']
+        })
+    
+    return jsonify({
+        'location': {'lat': lat, 'lon': lon},
+        'timezone': tz_name,
+        'eclipses': eclipse_list
+    })
 
 @app.route('/api/v1/next')
 def api_next():
@@ -254,10 +478,18 @@ def api_next():
         t = next_lunar_event(ts, observer, phase_type)
         if t is not None:
             utc_time = t.utc_datetime()
-            # utc_time is already timezone-aware, just convert to target timezone
             local_time = utc_time.replace(tzinfo=timezone.utc).astimezone(tz)
+            
+            # Check if this full moon is a supermoon
+            extra_info = ""
+            if phase_name == 'Full Moon':
+                phase_data = get_moon_phase(t)
+                is_super, distance = is_supermoon(t, phase_data)
+                if is_super:
+                    extra_info = f" (Supermoon - {round(distance, 0)} km)"
+            
             events.append({
-                'event': phase_name,
+                'event': phase_name + extra_info,
                 'utc_time': utc_time.isoformat(),
                 'local_time': local_time.isoformat(),
                 'local_time_formatted': local_time.strftime('%Y-%m-%d %H:%M %Z'),
@@ -274,12 +506,49 @@ def api_next():
     
     for t, is_rise in zip(times, rises):
         utc_time = t.utc_datetime()
-        # utc_time is already timezone-aware, just convert to target timezone
         local_time = utc_time.replace(tzinfo=timezone.utc).astimezone(tz)
         event_type = "Moonrise" if is_rise else "Moonset"
         events.append({
             'event': event_type,
             'utc_time': utc_time.isoformat(),
+            'local_time': local_time.isoformat(),
+            'local_time_formatted': local_time.strftime('%Y-%m-%d %H:%M %Z'),
+            'timezone': tz_name
+        })
+    
+    # Add next perigee and apogee
+    search_end = now_utc + timedelta(days=30)
+    next_perigee_time, next_perigee_distance = find_moon_apsis(now_utc, search_end, find_perigee=True)
+    next_apogee_time, next_apogee_distance = find_moon_apsis(now_utc, search_end, find_perigee=False)
+    
+    if next_perigee_time:
+        local_time = next_perigee_time.astimezone(tz)
+        events.append({
+            'event': f'Perigee ({round(next_perigee_distance, 0)} km)',
+            'utc_time': next_perigee_time.isoformat(),
+            'local_time': local_time.isoformat(),
+            'local_time_formatted': local_time.strftime('%Y-%m-%d %H:%M %Z'),
+            'timezone': tz_name
+        })
+    
+    if next_apogee_time:
+        local_time = next_apogee_time.astimezone(tz)
+        events.append({
+            'event': f'Apogee ({round(next_apogee_distance, 0)} km)',
+            'utc_time': next_apogee_time.isoformat(),
+            'local_time': local_time.isoformat(),
+            'local_time_formatted': local_time.strftime('%Y-%m-%d %H:%M %Z'),
+            'timezone': tz_name
+        })
+    
+    # Add next lunar eclipse if within 60 days
+    eclipses = find_lunar_eclipses(now_utc, now_utc + timedelta(days=60), observer)
+    for eclipse in eclipses[:2]:  # Add up to 2 upcoming eclipses
+        local_time = eclipse['time'].astimezone(tz)
+        visibility = " (visible)" if eclipse['visible'] else " (not visible from location)"
+        events.append({
+            'event': f"{eclipse['type']} Lunar Eclipse{visibility}",
+            'utc_time': eclipse['time'].isoformat(),
             'local_time': local_time.isoformat(),
             'local_time_formatted': local_time.strftime('%Y-%m-%d %H:%M %Z'),
             'timezone': tz_name
@@ -292,7 +561,7 @@ def api_next():
         'location': {'lat': lat, 'lon': lon},
         'timezone': tz_name,
         'timezone_abbr': local_now.strftime('%Z'),
-        'events': events[:10]  # Return next 10 events
+        'events': events[:15]  # Return next 15 events
     })
 
 @app.route('/api/v1/rss')
@@ -334,6 +603,12 @@ def api_rss():
     t_now = ts.utc(now_utc)
     phase_data = get_moon_phase(t_now)
     
+    # Get moon distance
+    distance_km = get_moon_distance(t_now)
+    
+    # Check for supermoon
+    is_super, _ = is_supermoon(t_now, phase_data)
+    
     # Calculate moon position from observer's location
     location = earth + observer
     astro = location.at(t_now).observe(moon)
@@ -347,16 +622,23 @@ def api_rss():
     
     # Add current moon status as first item
     fe_current = fg.add_entry()
-    fe_current.title(f'Current: {phase_data["phase"]} ({round(phase_data["illumination"], 1)}% illuminated)')
+    title = f'Current: {phase_data["phase"]} ({round(phase_data["illumination"], 1)}% illuminated)'
+    if is_super:
+        title += ' - SUPERMOON'
+    fe_current.title(title)
     
     moon_visibility = "below horizon" if alt.degrees < 0 else f"visible at {alt.degrees:.1f}° altitude"
     
     description_parts = [
         f'Current moon phase: {phase_data["phase"]}',
         f'Illumination: {round(phase_data["illumination"], 1)}%',
+        f'Distance: {round(distance_km, 0)} km ({round(distance_km * 0.621371, 0)} miles)',
         f'Position: Altitude {alt.degrees:.1f}°, Azimuth {az.degrees:.1f}°',
         f'Moon is currently {moon_visibility}',
     ]
+    
+    if is_super:
+        description_parts.append('This is a SUPERMOON!')
     
     if moonrise:
         description_parts.append(f'Today\'s moonrise: {moonrise.strftime("%H:%M %Z")}')
@@ -381,26 +663,34 @@ def api_rss():
         t = next_lunar_event(ts, observer, phase_type)
         if t is not None:
             utc_time = t.utc_datetime()
-            # utc_time is already timezone-aware, just convert to target timezone
             local_time = utc_time.replace(tzinfo=timezone.utc).astimezone(tz)
+            
+            # Check if this full moon is a supermoon
+            description = f'{phase_name} occurs at {local_time.strftime("%Y-%m-%d %H:%M %Z")}'
+            if phase_name == 'Full Moon':
+                phase_data_future = get_moon_phase(t)
+                is_super_future, distance_future = is_supermoon(t, phase_data_future)
+                if is_super_future:
+                    phase_name = f'{phase_name} (SUPERMOON)'
+                    description = f'SUPERMOON! Full Moon at {local_time.strftime("%Y-%m-%d %H:%M %Z")} - Distance: {round(distance_future, 0)} km'
+            
             events.append({
                 'event': phase_name,
                 'utc_time': utc_time,
                 'local_time': local_time,
-                'description': f'{phase_name} occurs at {local_time.strftime("%Y-%m-%d %H:%M %Z")}'
+                'description': description
             })
     
     # Find next moonrise and moonset
     now = ts.now()
     t0 = ts.utc(now.utc_datetime())
-    t1 = ts.utc(now.utc_datetime() + timedelta(days=7))  # Extended to 7 days for RSS
+    t1 = ts.utc(now.utc_datetime() + timedelta(days=7))
     
     f = almanac.risings_and_settings(eph, moon, observer)
     times, rises = almanac.find_discrete(t0, t1, f)
     
     for t, is_rise in zip(times, rises):
         utc_time = t.utc_datetime()
-        # utc_time is already timezone-aware, just convert to target timezone
         local_time = utc_time.replace(tzinfo=timezone.utc).astimezone(tz)
         event_type = "Moonrise" if is_rise else "Moonset"
         events.append({
@@ -410,10 +700,45 @@ def api_rss():
             'description': f'{event_type} at {local_time.strftime("%Y-%m-%d %H:%M %Z")}'
         })
     
+    # Add perigee and apogee events
+    search_end = now_utc + timedelta(days=30)
+    next_perigee_time, next_perigee_distance = find_moon_apsis(now_utc, search_end, find_perigee=True)
+    next_apogee_time, next_apogee_distance = find_moon_apsis(now_utc, search_end, find_perigee=False)
+    
+    if next_perigee_time:
+        local_time = next_perigee_time.astimezone(tz)
+        events.append({
+            'event': 'Moon at Perigee',
+            'utc_time': next_perigee_time,
+            'local_time': local_time,
+            'description': f'Moon at closest approach: {round(next_perigee_distance, 0)} km at {local_time.strftime("%Y-%m-%d %H:%M %Z")}'
+        })
+    
+    if next_apogee_time:
+        local_time = next_apogee_time.astimezone(tz)
+        events.append({
+            'event': 'Moon at Apogee',
+            'utc_time': next_apogee_time,
+            'local_time': local_time,
+            'description': f'Moon at farthest distance: {round(next_apogee_distance, 0)} km at {local_time.strftime("%Y-%m-%d %H:%M %Z")}'
+        })
+    
+    # Add lunar eclipses
+    eclipses = find_lunar_eclipses(now_utc, now_utc + timedelta(days=365), observer)
+    for eclipse in eclipses[:3]:  # Add up to 3 upcoming eclipses
+        local_time = eclipse['time'].astimezone(tz)
+        visibility = "visible from your location" if eclipse['visible'] else "not visible from your location"
+        events.append({
+            'event': f'{eclipse["type"]} Lunar Eclipse',
+            'utc_time': eclipse['time'],
+            'local_time': local_time,
+            'description': f'{eclipse["type"]} Lunar Eclipse at {local_time.strftime("%Y-%m-%d %H:%M %Z")} - {visibility}'
+        })
+    
     # Sort and add upcoming events to feed
     events.sort(key=lambda x: x['utc_time'])
     
-    for event in events[:20]:
+    for event in events[:25]:
         fe = fg.add_entry()
         fe.title(event['event'])
         fe.description(event['description'])
