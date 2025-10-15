@@ -110,8 +110,9 @@ def api_current():
     # Get current moon phase
     phase_data = get_moon_phase(t)
     
-    # Calculate moon position
-    astro = observer.at(t).observe(moon)
+    # Calculate moon position from observer's location
+    location = earth + observer
+    astro = location.at(t).observe(moon)
     alt, az, _ = astro.apparent().altaz()
     
     return jsonify({
