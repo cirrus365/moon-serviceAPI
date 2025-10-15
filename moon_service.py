@@ -59,9 +59,9 @@ def get_moon_phase(t):
 
 def get_todays_moon_events(ts, observer, tz):
     """Get today's moonrise and moonset times in the given timezone."""
-    now = ts.now()
-    utc_now = now.utc_datetime()
-    local_now = utc_now.replace(tzinfo=timezone.utc).astimezone(tz)
+    # Get current time properly
+    now_utc = datetime.now(timezone.utc)
+    local_now = now_utc.astimezone(tz)
     
     # Get start and end of today in local timezone
     local_midnight = local_now.replace(hour=0, minute=0, second=0, microsecond=0)
@@ -89,6 +89,17 @@ def get_todays_moon_events(ts, observer, tz):
             moonset = local_time
     
     return moonrise, moonset
+
+def format_datetime_with_tz(dt, tz):
+    """Format datetime with timezone abbreviation."""
+    # Get timezone abbreviation
+    tz_abbr = dt.strftime('%Z')
+    # Format with ISO format plus timezone abbreviation
+    return {
+        'iso': dt.isoformat(),
+        'formatted': dt.strftime('%Y-%m-%d %H:%M:%S %Z'),
+        'timezone_abbr': tz_abbr
+    }
 
 def next_lunar_event(ts, observer, event_type='full'):
     """Find the next lunar event (new, first quarter, full, last quarter)."""
@@ -152,7 +163,9 @@ def api_current():
         tz = pytz.UTC
         tz_name = 'UTC'
     
-    t = ts.now()
+    # Get current time properly
+    now_utc = datetime.now(timezone.utc)
+    t = ts.utc(now_utc)
     observer = wgs84.latlon(lat, lon)
     
     # Get current moon phase
@@ -163,17 +176,18 @@ def api_current():
     astro = location.at(t).observe(moon)
     alt, az, _ = astro.apparent().altaz()
     
-    # Get UTC time and convert to local time
-    utc_time = t.utc_datetime()
-    local_time = utc_time.replace(tzinfo=timezone.utc).astimezone(tz)
+    # Convert to local time
+    local_time = now_utc.astimezone(tz)
     
     # Get today's moonrise and moonset
     moonrise, moonset = get_todays_moon_events(ts, observer, tz)
     
     response = {
-        'utc_time': utc_time.isoformat(),
+        'utc_time': now_utc.isoformat(),
         'local_time': local_time.isoformat(),
+        'local_time_formatted': local_time.strftime('%Y-%m-%d %H:%M:%S %Z'),
         'timezone': tz_name,
+        'timezone_abbr': local_time.strftime('%Z'),
         'location': {'lat': lat, 'lon': lon},
         'phase': phase_data['phase'],
         'illumination': round(phase_data['illumination'], 1),
@@ -181,7 +195,9 @@ def api_current():
         'azimuth': az.degrees,
         'today': {
             'moonrise': moonrise.isoformat() if moonrise else None,
-            'moonset': moonset.isoformat() if moonset else None
+            'moonset': moonset.isoformat() if moonset else None,
+            'moonrise_formatted': moonrise.strftime('%H:%M %Z') if moonrise else None,
+            'moonset_formatted': moonset.strftime('%H:%M %Z') if moonset else None
         }
     }
     
@@ -212,6 +228,10 @@ def api_next():
     
     observer = wgs84.latlon(lat, lon)
     
+    # Get current local time for timezone info
+    now_utc = datetime.now(timezone.utc)
+    local_now = now_utc.astimezone(tz)
+    
     events = []
     
     # Find next moon phases
@@ -228,6 +248,7 @@ def api_next():
                 'event': phase_name,
                 'utc_time': utc_time.isoformat(),
                 'local_time': local_time.isoformat(),
+                'local_time_formatted': local_time.strftime('%Y-%m-%d %H:%M %Z'),
                 'timezone': tz_name
             })
     
@@ -248,6 +269,7 @@ def api_next():
             'event': event_type,
             'utc_time': utc_time.isoformat(),
             'local_time': local_time.isoformat(),
+            'local_time_formatted': local_time.strftime('%Y-%m-%d %H:%M %Z'),
             'timezone': tz_name
         })
     
@@ -257,6 +279,7 @@ def api_next():
     return jsonify({
         'location': {'lat': lat, 'lon': lon},
         'timezone': tz_name,
+        'timezone_abbr': local_now.strftime('%Z'),
         'events': events[:10]  # Return next 10 events
     })
 
@@ -291,8 +314,9 @@ def api_rss():
     fg.link(href=request.url, rel='self')
     fg.description(f'Upcoming lunar events for location {lat:.2f}, {lon:.2f} in {tz_name}')
     
-    # Get current moon data first
-    t_now = ts.now()
+    # Get current moon data with proper current time
+    now_utc = datetime.now(timezone.utc)
+    t_now = ts.utc(now_utc)
     phase_data = get_moon_phase(t_now)
     
     # Calculate moon position from observer's location
@@ -300,9 +324,8 @@ def api_rss():
     astro = location.at(t_now).observe(moon)
     alt, az, _ = astro.apparent().altaz()
     
-    # Get UTC time and convert to local time for current status
-    utc_time_now = t_now.utc_datetime()
-    local_time_now = utc_time_now.replace(tzinfo=timezone.utc).astimezone(tz)
+    # Convert to local time
+    local_time_now = now_utc.astimezone(tz)
     
     # Get today's moonrise and moonset
     moonrise, moonset = get_todays_moon_events(ts, observer, tz)
@@ -328,9 +351,9 @@ def api_rss():
     description_parts.append(f'Time: {local_time_now.strftime("%Y-%m-%d %H:%M %Z")}')
     
     fe_current.description('<br/>'.join(description_parts))
-    fe_current.published(utc_time_now.replace(tzinfo=timezone.utc))
+    fe_current.published(now_utc)
     fe_current.link(href=request.url)
-    fe_current.guid(f"current_{utc_time_now.isoformat()}", permalink=False)
+    fe_current.guid(f"current_{now_utc.isoformat()}", permalink=False)
     
     # Get upcoming events
     events = []
