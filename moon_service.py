@@ -57,6 +57,39 @@ def get_moon_phase(t):
         'angle': phase_angle
     }
 
+def get_todays_moon_events(ts, observer, tz):
+    """Get today's moonrise and moonset times in the given timezone."""
+    now = ts.now()
+    utc_now = now.utc_datetime()
+    local_now = utc_now.replace(tzinfo=timezone.utc).astimezone(tz)
+    
+    # Get start and end of today in local timezone
+    local_midnight = local_now.replace(hour=0, minute=0, second=0, microsecond=0)
+    local_next_midnight = local_midnight + timedelta(days=1)
+    
+    # Convert back to UTC for calculations
+    utc_start = local_midnight.astimezone(timezone.utc)
+    utc_end = local_next_midnight.astimezone(timezone.utc)
+    
+    t0 = ts.utc(utc_start)
+    t1 = ts.utc(utc_end)
+    
+    f = almanac.risings_and_settings(eph, moon, observer)
+    times, rises = almanac.find_discrete(t0, t1, f)
+    
+    moonrise = None
+    moonset = None
+    
+    for t, is_rise in zip(times, rises):
+        utc_time = t.utc_datetime()
+        local_time = utc_time.replace(tzinfo=timezone.utc).astimezone(tz)
+        if is_rise and moonrise is None:
+            moonrise = local_time
+        elif not is_rise and moonset is None:
+            moonset = local_time
+    
+    return moonrise, moonset
+
 def next_lunar_event(ts, observer, event_type='full'):
     """Find the next lunar event (new, first quarter, full, last quarter)."""
     now = ts.now()
@@ -134,7 +167,10 @@ def api_current():
     utc_time = t.utc_datetime()
     local_time = utc_time.replace(tzinfo=timezone.utc).astimezone(tz)
     
-    return jsonify({
+    # Get today's moonrise and moonset
+    moonrise, moonset = get_todays_moon_events(ts, observer, tz)
+    
+    response = {
         'utc_time': utc_time.isoformat(),
         'local_time': local_time.isoformat(),
         'timezone': tz_name,
@@ -142,8 +178,14 @@ def api_current():
         'phase': phase_data['phase'],
         'illumination': round(phase_data['illumination'], 1),
         'altitude': alt.degrees,
-        'azimuth': az.degrees
-    })
+        'azimuth': az.degrees,
+        'today': {
+            'moonrise': moonrise.isoformat() if moonrise else None,
+            'moonset': moonset.isoformat() if moonset else None
+        }
+    }
+    
+    return jsonify(response)
 
 @app.route('/api/v1/next')
 def api_next():
@@ -262,18 +304,30 @@ def api_rss():
     utc_time_now = t_now.utc_datetime()
     local_time_now = utc_time_now.replace(tzinfo=timezone.utc).astimezone(tz)
     
+    # Get today's moonrise and moonset
+    moonrise, moonset = get_todays_moon_events(ts, observer, tz)
+    
     # Add current moon status as first item
     fe_current = fg.add_entry()
     fe_current.title(f'Current: {phase_data["phase"]} ({round(phase_data["illumination"], 1)}% illuminated)')
     
     moon_visibility = "below horizon" if alt.degrees < 0 else f"visible at {alt.degrees:.1f}° altitude"
-    fe_current.description(
-        f'Current moon phase: {phase_data["phase"]}<br/>'
-        f'Illumination: {round(phase_data["illumination"], 1)}%<br/>'
-        f'Position: Altitude {alt.degrees:.1f}°, Azimuth {az.degrees:.1f}°<br/>'
-        f'Moon is currently {moon_visibility}<br/>'
-        f'Time: {local_time_now.strftime("%Y-%m-%d %H:%M %Z")}'
-    )
+    
+    description_parts = [
+        f'Current moon phase: {phase_data["phase"]}',
+        f'Illumination: {round(phase_data["illumination"], 1)}%',
+        f'Position: Altitude {alt.degrees:.1f}°, Azimuth {az.degrees:.1f}°',
+        f'Moon is currently {moon_visibility}',
+    ]
+    
+    if moonrise:
+        description_parts.append(f'Today\'s moonrise: {moonrise.strftime("%H:%M %Z")}')
+    if moonset:
+        description_parts.append(f'Today\'s moonset: {moonset.strftime("%H:%M %Z")}')
+    
+    description_parts.append(f'Time: {local_time_now.strftime("%Y-%m-%d %H:%M %Z")}')
+    
+    fe_current.description('<br/>'.join(description_parts))
     fe_current.published(utc_time_now.replace(tzinfo=timezone.utc))
     fe_current.link(href=request.url)
     fe_current.guid(f"current_{utc_time_now.isoformat()}", permalink=False)
