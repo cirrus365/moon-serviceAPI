@@ -1,0 +1,263 @@
+# moon_service.py
+from flask import Flask, request, jsonify, Response
+from skyfield.api import load, wgs84
+from skyfield import almanac
+from datetime import datetime, timedelta, timezone
+import pytz
+import math
+from feedgen.feed import FeedGenerator
+from timezonefinder import TimezoneFinder
+
+app = Flask(__name__)
+
+# Initialize ephemeris
+eph = load('de421.bsp')
+earth = eph['earth']
+moon = eph['moon']
+sun = eph['sun']
+
+def get_moon_phase(t):
+    """Calculate the moon phase for a given time."""
+    e = earth.at(t)
+    s = e.observe(sun).apparent()
+    m = e.observe(moon).apparent()
+    
+    _, slon, _ = s.ecliptic_latlon()
+    _, mlon, _ = m.ecliptic_latlon()
+    
+    phase_angle = (mlon.degrees - slon.degrees) % 360
+    
+    # Determine phase name
+    if phase_angle < 11.25:
+        phase_name = "New Moon"
+    elif phase_angle < 78.75:
+        phase_name = "Waxing Crescent"
+    elif phase_angle < 101.25:
+        phase_name = "First Quarter"
+    elif phase_angle < 168.75:
+        phase_name = "Waxing Gibbous"
+    elif phase_angle < 191.25:
+        phase_name = "Full Moon"
+    elif phase_angle < 258.75:
+        phase_name = "Waning Gibbous"
+    elif phase_angle < 281.25:
+        phase_name = "Last Quarter"
+    elif phase_angle < 348.75:
+        phase_name = "Waning Crescent"
+    else:
+        phase_name = "New Moon"
+    
+    # Calculate illumination percentage (0-100)
+    illumination = (1 - math.cos(math.radians(phase_angle))) / 2 * 100
+    
+    return {
+        'phase': phase_name,
+        'illumination': illumination,
+        'angle': phase_angle
+    }
+
+def next_lunar_event(ts, observer, event_type='full'):
+    """Find the next lunar event (new, first quarter, full, last quarter)."""
+    now = ts.now()
+    t0 = ts.utc(now.utc_datetime())
+    t1 = ts.utc(now.utc_datetime() + timedelta(days=60))
+    
+    if event_type == 'new':
+        target_phase = 0
+    elif event_type == 'first_quarter':
+        target_phase = 1
+    elif event_type == 'full':
+        target_phase = 2
+    elif event_type == 'last_quarter':
+        target_phase = 3
+    else:
+        return None
+    
+    f = almanac.moon_phases(eph)
+    times, phases = almanac.find_discrete(t0, t1, f)
+    
+    for t, phase in zip(times, phases):
+        if phase == target_phase:
+            return t
+    
+    return None
+
+@app.route('/')
+def index():
+    return """
+    <h1>Moon Service API</h1>
+    <p>Available endpoints:</p>
+    <ul>
+        <li><code>/api/v1/current?lat=LAT&lon=LON</code> - Get current moon data</li>
+        <li><code>/api/v1/next?lat=LAT&lon=LON&tz=TIMEZONE</code> - Get next lunar events</li>
+        <li><code>/api/v1/rss?lat=LAT&lon=LON&tz=TIMEZONE</code> - RSS feed of lunar events</li>
+    </ul>
+    <p>Example: <a href="/api/v1/next?lat=40.7&lon=-74.0&tz=America/New_York">/api/v1/next?lat=40.7&lon=-74.0&tz=America/New_York</a></p>
+    """
+
+@app.route('/api/v1/current')
+def api_current():
+    try:
+        lat = float(request.args.get('lat'))
+        lon = float(request.args.get('lon'))
+    except (TypeError, ValueError):
+        return jsonify({'error': 'Missing or invalid lat/lon'}), 400
+    
+    ts = load.timescale()
+    t = ts.now()
+    observer = wgs84.latlon(lat, lon)
+    
+    # Get current moon phase
+    phase_data = get_moon_phase(t)
+    
+    # Calculate moon position
+    astro = observer.at(t).observe(moon)
+    alt, az, _ = astro.apparent().altaz()
+    
+    return jsonify({
+        'time': t.utc_iso(),
+        'location': {'lat': lat, 'lon': lon},
+        'phase': phase_data['phase'],
+        'illumination': round(phase_data['illumination'], 1),
+        'altitude': alt.degrees,
+        'azimuth': az.degrees
+    })
+
+@app.route('/api/v1/next')
+def api_next():
+    try:
+        lat = float(request.args.get('lat'))
+        lon = float(request.args.get('lon'))
+    except (TypeError, ValueError):
+        return jsonify({'error': 'Missing or invalid lat/lon'}), 400
+    
+    tz_name = request.args.get('tz', 'UTC')
+    
+    # Auto-detect timezone if not provided
+    if tz_name == 'UTC':
+        tf = TimezoneFinder()
+        detected_tz = tf.timezone_at(lat=lat, lng=lon)
+        if detected_tz:
+            tz_name = detected_tz
+    
+    try:
+        tz = pytz.timezone(tz_name)
+    except:
+        tz = pytz.UTC
+        tz_name = 'UTC'
+    
+    ts = load.timescale()
+    observer = wgs84.latlon(lat, lon)
+    
+    events = []
+    
+    # Find next moon phases
+    for phase_type, phase_name in [('new', 'New Moon'), 
+                                   ('first_quarter', 'First Quarter'),
+                                   ('full', 'Full Moon'),
+                                   ('last_quarter', 'Last Quarter')]:
+        t = next_lunar_event(ts, observer, phase_type)
+        if t is not None:
+            utc_time = t.utc_datetime()
+            local_time = pytz.utc.localize(utc_time).astimezone(tz)
+            events.append({
+                'event': phase_name,
+                'utc_time': utc_time.isoformat(),
+                'local_time': local_time.isoformat(),
+                'timezone': tz_name
+            })
+    
+    # Find next moonrise and moonset
+    now = ts.now()
+    t0 = ts.utc(now.utc_datetime())
+    t1 = ts.utc(now.utc_datetime() + timedelta(days=2))
+    
+    f = almanac.risings_and_settings(eph, moon, observer)
+    times, rises = almanac.find_discrete(t0, t1, f)
+    
+    for t, is_rise in zip(times, rises):
+        utc_time = t.utc_datetime()
+        local_time = pytz.utc.localize(utc_time).astimezone(tz)
+        event_type = "Moonrise" if is_rise else "Moonset"
+        events.append({
+            'event': event_type,
+            'utc_time': utc_time.isoformat(),
+            'local_time': local_time.isoformat(),
+            'timezone': tz_name
+        })
+    
+    # Sort all events by time
+    events.sort(key=lambda x: x['utc_time'])
+    
+    return jsonify({
+        'location': {'lat': lat, 'lon': lon},
+        'timezone': tz_name,
+        'events': events[:10]  # Return next 10 events
+    })
+
+@app.route('/api/v1/rss')
+def api_rss():
+    try:
+        lat = float(request.args.get('lat'))
+        lon = float(request.args.get('lon'))
+    except (TypeError, ValueError):
+        return "Missing or invalid lat/lon", 400
+    
+    tz_name = request.args.get('tz', 'UTC')
+    
+    # Auto-detect timezone if not provided
+    if tz_name == 'UTC':
+        tf = TimezoneFinder()
+        detected_tz = tf.timezone_at(lat=lat, lng=lon)
+        if detected_tz:
+            tz_name = detected_tz
+    
+    try:
+        tz = pytz.timezone(tz_name)
+    except:
+        tz = pytz.UTC
+        tz_name = 'UTC'
+    
+    ts = load.timescale()
+    observer = wgs84.latlon(lat, lon)
+    
+    # Create RSS feed
+    fg = FeedGenerator()
+    fg.title(f'Lunar Events for {lat:.2f}, {lon:.2f}')
+    fg.link(href=request.url, rel='self')
+    fg.description(f'Upcoming lunar events for location {lat:.2f}, {lon:.2f} in {tz_name}')
+    
+    # Get events
+    events = []
+    
+    # Find next moon phases
+    for phase_type, phase_name in [('new', 'New Moon'), 
+                                   ('first_quarter', 'First Quarter'),
+                                   ('full', 'Full Moon'),
+                                   ('last_quarter', 'Last Quarter')]:
+        t = next_lunar_event(ts, observer, phase_type)
+        if t is not None:
+            utc_time = t.utc_datetime()
+            local_time = pytz.utc.localize(utc_time).astimezone(tz)
+            events.append({
+                'event': phase_name,
+                'utc_time': utc_time,
+                'local_time': local_time,
+                'description': f'{phase_name} occurs at {local_time.strftime("%Y-%m-%d %H:%M %Z")}'
+            })
+    
+    # Sort and add to feed
+    events.sort(key=lambda x: x['utc_time'])
+    
+    for event in events[:20]:
+        fe = fg.add_entry()
+        fe.title(event['event'])
+        fe.description(event['description'])
+        fe.published(event['utc_time'].replace(tzinfo=timezone.utc))
+        fe.link(href=request.url)
+        fe.guid(f"{event['event']}_{event['utc_time'].isoformat()}", permalink=False)
+    
+    return Response(fg.rss_str(pretty=True), mimetype='application/rss+xml')
+
+if __name__ == '__main__':
+    app.run(host='0.0.0.0', port=5000, debug=False)
