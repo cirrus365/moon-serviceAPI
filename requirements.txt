@@ -3,3 +3,4 @@ skyfield
 pytz
 feedgen
 timezonefinder
+gunicorn==21.2.0

@@ -1,19 +1,15 @@
-FROM python:3.9-slim
+FROM python:3.14-slim
 
 WORKDIR /app
 
-# Copy requirements and install dependencies
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Pre-download the ephemeris file during build
-RUN python -c "from skyfield.api import load; load('de421.bsp')"
-
-# Copy the application
 COPY moon_service.py .
 
-# Expose port
-EXPOSE 5001
+# Pre-download ephemeris
+RUN python -c "from skyfield.api import load; load('de421.bsp')"
 
-# Run the application
-CMD ["python", "moon_service.py"]
+EXPOSE 5000
+
+CMD ["gunicorn", "--bind", "0.0.0.0:5000", "--workers", "2", "--timeout", "30", "moon_service:app"]
