@@ -10,11 +10,12 @@ from timezonefinder import TimezoneFinder
 
 app = Flask(__name__)
 
-# Initialize ephemeris
+# Initialize ephemeris and timescale
 eph = load('de421.bsp')
 earth = eph['earth']
 moon = eph['moon']
 sun = eph['sun']
+ts = load.timescale()
 
 def get_moon_phase(t):
     """Calculate the moon phase for a given time."""
@@ -103,7 +104,6 @@ def api_current():
     except (TypeError, ValueError):
         return jsonify({'error': 'Missing or invalid lat/lon'}), 400
     
-    ts = load.timescale()
     t = ts.now()
     observer = wgs84.latlon(lat, lon)
     
@@ -146,7 +146,6 @@ def api_next():
         tz = pytz.UTC
         tz_name = 'UTC'
     
-    ts = load.timescale()
     observer = wgs84.latlon(lat, lon)
     
     events = []
@@ -220,7 +219,6 @@ def api_rss():
         tz = pytz.UTC
         tz_name = 'UTC'
     
-    ts = load.timescale()
     observer = wgs84.latlon(lat, lon)
     
     # Create RSS feed
