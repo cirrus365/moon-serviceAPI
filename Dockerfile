@@ -1,15 +1,21 @@
-FROM python:3.14-slim
+FROM python:3.9-slim
 
 WORKDIR /app
 
+# Copy requirements first for better caching
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
+# Copy application files
 COPY moon_service.py .
+COPY de421.bsp .
 
-# Pre-download ephemeris
-RUN python -c "from skyfield.api import load; load('de421.bsp')"
+# Expose port 8000 (standard gunicorn port)
+EXPOSE 8000
 
-EXPOSE 5000
-
-CMD ["gunicorn", "--bind", "0.0.0.0:5000", "--workers", "2", "--timeout", "30", "moon_service:app"]
+# Run gunicorn with production settings
+# - 4 workers (adjust based on your server's CPU cores)
+# - Bind to all interfaces on port 8000
+# - Set timeout to 120 seconds for longer calculations
+# - Enable access logging
+CMD ["gunicorn", "--workers=4", "--bind=0.0.0.0:8000", "--timeout=120", "--access-logfile=-", "--error-logfile=-", "moon_service:app"]
