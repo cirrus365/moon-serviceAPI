@@ -13,7 +13,7 @@ RUN python -c "from skyfield.api import load; load('de421.bsp')"
 COPY moon_service.py .
 
 # Expose port
-EXPOSE 5000
+EXPOSE 5001
 
 # Run the application
 CMD ["python", "moon_service.py"]
