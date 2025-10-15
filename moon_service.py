@@ -159,7 +159,8 @@ def api_next():
         t = next_lunar_event(ts, observer, phase_type)
         if t is not None:
             utc_time = t.utc_datetime()
-            local_time = pytz.utc.localize(utc_time).astimezone(tz)
+            # utc_time is already timezone-aware, just convert to target timezone
+            local_time = utc_time.replace(tzinfo=timezone.utc).astimezone(tz)
             events.append({
                 'event': phase_name,
                 'utc_time': utc_time.isoformat(),
@@ -177,7 +178,8 @@ def api_next():
     
     for t, is_rise in zip(times, rises):
         utc_time = t.utc_datetime()
-        local_time = pytz.utc.localize(utc_time).astimezone(tz)
+        # utc_time is already timezone-aware, just convert to target timezone
+        local_time = utc_time.replace(tzinfo=timezone.utc).astimezone(tz)
         event_type = "Moonrise" if is_rise else "Moonset"
         events.append({
             'event': event_type,
@@ -238,7 +240,8 @@ def api_rss():
         t = next_lunar_event(ts, observer, phase_type)
         if t is not None:
             utc_time = t.utc_datetime()
-            local_time = pytz.utc.localize(utc_time).astimezone(tz)
+            # utc_time is already timezone-aware, just convert to target timezone
+            local_time = utc_time.replace(tzinfo=timezone.utc).astimezone(tz)
             events.append({
                 'event': phase_name,
                 'utc_time': utc_time,
