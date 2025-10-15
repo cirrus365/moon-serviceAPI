@@ -18,4 +18,4 @@ EXPOSE 8000
 # - Bind to all interfaces on port 8000
 # - Set timeout to 120 seconds for longer calculations
 # - Enable access logging
-CMD ["gunicorn", "--workers=4", "--bind=0.0.0.0:8000", "--timeout=120", "--access-logfile=-", "--error-logfile=-", "moon_service:app"]
+CMD ["gunicorn", "--workers=2", "--bind=0.0.0.0:8000", "--timeout=120", "--access-logfile=-", "--error-logfile=-", "moon_service:app"]
