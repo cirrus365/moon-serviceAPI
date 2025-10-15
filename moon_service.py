@@ -749,3 +749,4 @@ def api_rss():
     return Response(fg.rss_str(pretty=True), mimetype='application/rss+xml')
 
 if __name__ == '__main__':
+    app.run(debug=True, host='0.0.0.0', port=5000)
