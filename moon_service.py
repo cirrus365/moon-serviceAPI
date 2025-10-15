@@ -249,7 +249,36 @@ def api_rss():
     fg.link(href=request.url, rel='self')
     fg.description(f'Upcoming lunar events for location {lat:.2f}, {lon:.2f} in {tz_name}')
     
-    # Get events
+    # Get current moon data first
+    t_now = ts.now()
+    phase_data = get_moon_phase(t_now)
+    
+    # Calculate moon position from observer's location
+    location = earth + observer
+    astro = location.at(t_now).observe(moon)
+    alt, az, _ = astro.apparent().altaz()
+    
+    # Get UTC time and convert to local time for current status
+    utc_time_now = t_now.utc_datetime()
+    local_time_now = utc_time_now.replace(tzinfo=timezone.utc).astimezone(tz)
+    
+    # Add current moon status as first item
+    fe_current = fg.add_entry()
+    fe_current.title(f'Current: {phase_data["phase"]} ({round(phase_data["illumination"], 1)}% illuminated)')
+    
+    moon_visibility = "below horizon" if alt.degrees < 0 else f"visible at {alt.degrees:.1f}° altitude"
+    fe_current.description(
+        f'Current moon phase: {phase_data["phase"]}<br/>'
+        f'Illumination: {round(phase_data["illumination"], 1)}%<br/>'
+        f'Position: Altitude {alt.degrees:.1f}°, Azimuth {az.degrees:.1f}°<br/>'
+        f'Moon is currently {moon_visibility}<br/>'
+        f'Time: {local_time_now.strftime("%Y-%m-%d %H:%M %Z")}'
+    )
+    fe_current.published(utc_time_now.replace(tzinfo=timezone.utc))
+    fe_current.link(href=request.url)
+    fe_current.guid(f"current_{utc_time_now.isoformat()}", permalink=False)
+    
+    # Get upcoming events
     events = []
     
     # Find next moon phases
@@ -269,7 +298,27 @@ def api_rss():
                 'description': f'{phase_name} occurs at {local_time.strftime("%Y-%m-%d %H:%M %Z")}'
             })
     
-    # Sort and add to feed
+    # Find next moonrise and moonset
+    now = ts.now()
+    t0 = ts.utc(now.utc_datetime())
+    t1 = ts.utc(now.utc_datetime() + timedelta(days=7))  # Extended to 7 days for RSS
+    
+    f = almanac.risings_and_settings(eph, moon, observer)
+    times, rises = almanac.find_discrete(t0, t1, f)
+    
+    for t, is_rise in zip(times, rises):
+        utc_time = t.utc_datetime()
+        # utc_time is already timezone-aware, just convert to target timezone
+        local_time = utc_time.replace(tzinfo=timezone.utc).astimezone(tz)
+        event_type = "Moonrise" if is_rise else "Moonset"
+        events.append({
+            'event': event_type,
+            'utc_time': utc_time,
+            'local_time': local_time,
+            'description': f'{event_type} at {local_time.strftime("%Y-%m-%d %H:%M %Z")}'
+        })
+    
+    # Sort and add upcoming events to feed
     events.sort(key=lambda x: x['utc_time'])
     
     for event in events[:20]:
