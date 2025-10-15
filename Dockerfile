@@ -8,7 +8,9 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 # Copy application files
 COPY moon_service.py .
-COPY de421.bsp .
+
+# Download the DE421 ephemeris file from NASA JPL
+RUN python -c "from skyfield.api import load; load('de421.bsp')"
 
 # Expose port 8000 (standard gunicorn port)
 EXPOSE 8000
