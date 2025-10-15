@@ -89,7 +89,7 @@ def index():
     <h1>Moon Service API</h1>
     <p>Available endpoints:</p>
     <ul>
-        <li><code>/api/v1/current?lat=LAT&lon=LON</code> - Get current moon data</li>
+        <li><code>/api/v1/current?lat=LAT&lon=LON&tz=TIMEZONE</code> - Get current moon data</li>
         <li><code>/api/v1/next?lat=LAT&lon=LON&tz=TIMEZONE</code> - Get next lunar events</li>
         <li><code>/api/v1/rss?lat=LAT&lon=LON&tz=TIMEZONE</code> - RSS feed of lunar events</li>
     </ul>
@@ -104,6 +104,21 @@ def api_current():
     except (TypeError, ValueError):
         return jsonify({'error': 'Missing or invalid lat/lon'}), 400
     
+    tz_name = request.args.get('tz', 'UTC')
+    
+    # Auto-detect timezone if not provided
+    if tz_name == 'UTC':
+        tf = TimezoneFinder()
+        detected_tz = tf.timezone_at(lat=lat, lng=lon)
+        if detected_tz:
+            tz_name = detected_tz
+    
+    try:
+        tz = pytz.timezone(tz_name)
+    except:
+        tz = pytz.UTC
+        tz_name = 'UTC'
+    
     t = ts.now()
     observer = wgs84.latlon(lat, lon)
     
@@ -115,8 +130,14 @@ def api_current():
     astro = location.at(t).observe(moon)
     alt, az, _ = astro.apparent().altaz()
     
+    # Get UTC time and convert to local time
+    utc_time = t.utc_datetime()
+    local_time = utc_time.replace(tzinfo=timezone.utc).astimezone(tz)
+    
     return jsonify({
-        'time': t.utc_iso(),
+        'utc_time': utc_time.isoformat(),
+        'local_time': local_time.isoformat(),
+        'timezone': tz_name,
         'location': {'lat': lat, 'lon': lon},
         'phase': phase_data['phase'],
         'illumination': round(phase_data['illumination'], 1),
