@@ -10,6 +10,9 @@ from timezonefinder import TimezoneFinder
 
 app = Flask(__name__)
 
+# Configure Flask to handle proxy headers for HTTPS
+app.config['PREFERRED_URL_SCHEME'] = 'https'
+
 # Initialize ephemeris and timescale
 eph = load('de421.bsp')
 earth = eph['earth']
@@ -126,6 +129,15 @@ def next_lunar_event(ts, observer, event_type='full'):
             return t
     
     return None
+
+def get_request_url():
+    """Get the correct request URL, handling proxy headers for HTTPS."""
+    # Check for X-Forwarded-Proto header to determine if behind HTTPS proxy
+    if request.headers.get('X-Forwarded-Proto') == 'https':
+        url = request.url.replace('http://', 'https://')
+    else:
+        url = request.url
+    return url
 
 @app.route('/')
 def index():
@@ -308,10 +320,13 @@ def api_rss():
     
     observer = wgs84.latlon(lat, lon)
     
+    # Get correct URL for RSS feed links
+    feed_url = get_request_url()
+    
     # Create RSS feed
     fg = FeedGenerator()
     fg.title(f'Lunar Events for {lat:.2f}, {lon:.2f}')
-    fg.link(href=request.url, rel='self')
+    fg.link(href=feed_url, rel='self')
     fg.description(f'Upcoming lunar events for location {lat:.2f}, {lon:.2f} in {tz_name}')
     
     # Get current moon data with proper current time
@@ -352,7 +367,7 @@ def api_rss():
     
     fe_current.description('<br/>'.join(description_parts))
     fe_current.published(now_utc)
-    fe_current.link(href=request.url)
+    fe_current.link(href=feed_url)
     fe_current.guid(f"current_{now_utc.isoformat()}", permalink=False)
     
     # Get upcoming events
@@ -403,7 +418,7 @@ def api_rss():
         fe.title(event['event'])
         fe.description(event['description'])
         fe.published(event['utc_time'].replace(tzinfo=timezone.utc))
-        fe.link(href=request.url)
+        fe.link(href=feed_url)
         fe.guid(f"{event['event']}_{event['utc_time'].isoformat()}", permalink=False)
     
     return Response(fg.rss_str(pretty=True), mimetype='application/rss+xml')
