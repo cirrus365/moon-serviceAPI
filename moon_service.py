@@ -364,8 +364,8 @@ def api_current():
     astro = location.at(t).observe(moon)
     alt, az, _ = astro.apparent().altaz()
     
-    # Determine visibility
-    is_visible = alt.degrees > 0
+    # Determine visibility - ensure it's a native Python bool
+    is_visible = bool(alt.degrees > 0)
     visibility_description = f"visible at {alt.degrees:.1f}° altitude" if is_visible else "below horizon"
     
     # Convert to local time
@@ -388,11 +388,11 @@ def api_current():
             'miles': round(distance_km * 0.621371, 0),
             'earth_radii': round(distance_km / 6371, 2)
         },
-        'is_supermoon': is_super,
+        'is_supermoon': bool(is_super),  # Ensure native Python bool
         'is_visible': is_visible,
         'visibility': visibility_description,
-        'altitude': alt.degrees,
-        'azimuth': az.degrees,
+        'altitude': float(alt.degrees),  # Ensure native Python float
+        'azimuth': float(az.degrees),    # Ensure native Python float
         'today': {
             'moonrise': moonrise.isoformat() if moonrise else None,
             'moonset': moonset.isoformat() if moonset else None,
@@ -426,7 +426,7 @@ def api_distance():
     location = earth + observer
     astro = location.at(t).observe(moon)
     alt, az, _ = astro.apparent().altaz()
-    is_visible = alt.degrees > 0
+    is_visible = bool(alt.degrees > 0)  # Ensure native Python bool
     visibility_description = f"visible at {alt.degrees:.1f}° altitude" if is_visible else "below horizon"
     
     # Find next perigee and apogee
@@ -443,8 +443,8 @@ def api_distance():
             'earth_radii': round(current_distance / 6371, 2),
             'is_visible': is_visible,
             'visibility': visibility_description,
-            'altitude': alt.degrees,
-            'azimuth': az.degrees
+            'altitude': float(alt.degrees),  # Ensure native Python float
+            'azimuth': float(az.degrees)     # Ensure native Python float
         },
         'next_perigee': None,
         'next_apogee': None
@@ -501,7 +501,7 @@ def api_eclipses():
             'utc_time': eclipse['time'].isoformat(),
             'local_time': local_time.isoformat(),
             'local_time_formatted': local_time.strftime('%Y-%m-%d %H:%M %Z'),
-            'visible_from_location': eclipse['visible']
+            'visible_from_location': bool(eclipse['visible'])  # Ensure native Python bool
         })
     
     return jsonify({
@@ -545,7 +545,7 @@ def api_next():
             location = earth + observer
             astro = location.at(t).observe(moon)
             alt, _, _ = astro.apparent().altaz()
-            is_visible = alt.degrees > 0
+            is_visible = bool(alt.degrees > 0)  # Ensure native Python bool
             
             # Check if this full moon is a supermoon
             extra_info = ""
@@ -562,7 +562,7 @@ def api_next():
                 'local_time_formatted': local_time.strftime('%Y-%m-%d %H:%M %Z'),
                 'timezone': tz_name,
                 'is_visible': is_visible,
-                'altitude': alt.degrees if is_visible else None
+                'altitude': float(alt.degrees) if is_visible else None  # Ensure native Python float
             })
     
     # Find next moonrise and moonset
@@ -576,7 +576,8 @@ def api_next():
     for t, is_rise in zip(times, rises):
         utc_time = t.utc_datetime()
         local_time = utc_time.replace(tzinfo=timezone.utc).astimezone(tz)
-        event_type = "Moonrise" if is_rise else "Moonset"
+        is_rise_bool = bool(is_rise)  # Ensure native Python bool
+        event_type = "Moonrise" if is_rise_bool else "Moonset"
         events.append({
             'event': event_type,
             'utc_time': utc_time.isoformat(),
@@ -599,7 +600,7 @@ def api_next():
         location = earth + observer
         astro = location.at(t_perigee).observe(moon)
         alt, _, _ = astro.apparent().altaz()
-        is_visible = alt.degrees > 0
+        is_visible = bool(alt.degrees > 0)  # Ensure native Python bool
         
         events.append({
             'event': f'Perigee ({round(next_perigee_distance, 0)} km)',
@@ -608,7 +609,7 @@ def api_next():
             'local_time_formatted': local_time.strftime('%Y-%m-%d %H:%M %Z'),
             'timezone': tz_name,
             'is_visible': is_visible,
-            'altitude': alt.degrees if is_visible else None
+            'altitude': float(alt.degrees) if is_visible else None  # Ensure native Python float
         })
     
     if next_apogee_time:
@@ -618,7 +619,7 @@ def api_next():
         location = earth + observer
         astro = location.at(t_apogee).observe(moon)
         alt, _, _ = astro.apparent().altaz()
-        is_visible = alt.degrees > 0
+        is_visible = bool(alt.degrees > 0)  # Ensure native Python bool
         
         events.append({
             'event': f'Apogee ({round(next_apogee_distance, 0)} km)',
@@ -627,7 +628,7 @@ def api_next():
             'local_time_formatted': local_time.strftime('%Y-%m-%d %H:%M %Z'),
             'timezone': tz_name,
             'is_visible': is_visible,
-            'altitude': alt.degrees if is_visible else None
+            'altitude': float(alt.degrees) if is_visible else None  # Ensure native Python float
         })
     
     # Add next lunar eclipse if within 60 days
@@ -641,7 +642,7 @@ def api_next():
             'local_time': local_time.isoformat(),
             'local_time_formatted': local_time.strftime('%Y-%m-%d %H:%M %Z'),
             'timezone': tz_name,
-            'is_visible': eclipse['visible'],
+            'is_visible': bool(eclipse['visible']),  # Ensure native Python bool
             'altitude': None  # Could calculate if needed
         })
     
@@ -783,7 +784,8 @@ def api_rss():
     for t, is_rise in zip(times, rises):
         utc_time = t.utc_datetime()
         local_time = utc_time.replace(tzinfo=timezone.utc).astimezone(tz)
-        event_type = "Moonrise" if is_rise else "Moonset"
+        is_rise_bool = bool(is_rise)  # Ensure native Python bool
+        event_type = "Moonrise" if is_rise_bool else "Moonset"
         events.append({
             'event': event_type,
             'utc_time': utc_time,
