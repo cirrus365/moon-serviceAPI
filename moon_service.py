@@ -296,6 +296,18 @@ def next_lunar_event(ts, observer, event_type='full'):
     
     return None
 
+def get_days_to_next_full_moon(ts, observer):
+    """Calculate the number of days until the next full moon."""
+    t = next_lunar_event(ts, observer, 'full')
+    if t is not None:
+        now_utc = datetime.now(timezone.utc)
+        full_moon_utc = t.utc_datetime().replace(tzinfo=timezone.utc)
+        delta = full_moon_utc - now_utc
+        # Return fractional days
+        days = delta.total_seconds() / 86400
+        return days, full_moon_utc
+    return None, None
+
 def get_request_url():
     """Get the correct request URL, handling proxy headers for HTTPS."""
     # Check for X-Forwarded-Proto header to determine if behind HTTPS proxy
@@ -374,6 +386,9 @@ def api_current():
     # Get today's moonrise and moonset
     moonrise, moonset = get_todays_moon_events(ts, observer, tz)
     
+    # Get days to next full moon
+    days_to_full, next_full_moon_utc = get_days_to_next_full_moon(ts, observer)
+    
     response = {
         'utc_time': now_utc.isoformat(),
         'local_time': local_time.isoformat(),
@@ -398,6 +413,12 @@ def api_current():
             'moonset': moonset.isoformat() if moonset else None,
             'moonrise_formatted': moonrise.strftime('%H:%M %Z') if moonrise else None,
             'moonset_formatted': moonset.strftime('%H:%M %Z') if moonset else None
+        },
+        'next_full_moon': {
+            'days': round(days_to_full, 1) if days_to_full is not None else None,
+            'date': next_full_moon_utc.isoformat() if next_full_moon_utc else None,
+            'date_local': next_full_moon_utc.astimezone(tz).isoformat() if next_full_moon_utc else None,
+            'date_formatted': next_full_moon_utc.astimezone(tz).strftime('%Y-%m-%d %H:%M %Z') if next_full_moon_utc else None
         }
     }
     
@@ -712,6 +733,9 @@ def api_rss():
     # Get today's moonrise and moonset
     moonrise, moonset = get_todays_moon_events(ts, observer, tz)
     
+    # Get days to next full moon
+    days_to_full, next_full_moon_utc = get_days_to_next_full_moon(ts, observer)
+    
     # Add current moon status as first item
     fe_current = fg.add_entry()
     title = f'Current: {phase_data["phase"]} ({round(phase_data["illumination"], 1)}% illuminated)'
@@ -731,6 +755,14 @@ def api_rss():
     
     if is_super:
         description_parts.append('This is a SUPERMOON!')
+    
+    # Add days to next full moon
+    if days_to_full is not None:
+        if days_to_full < 1:
+            hours_to_full = days_to_full * 24
+            description_parts.append(f'Next full moon: in {hours_to_full:.1f} hours ({next_full_moon_utc.astimezone(tz).strftime("%Y-%m-%d %H:%M %Z")})')
+        else:
+            description_parts.append(f'Next full moon: in {days_to_full:.1f} days ({next_full_moon_utc.astimezone(tz).strftime("%Y-%m-%d %H:%M %Z")})')
     
     if moonrise:
         description_parts.append(f'Today\'s moonrise: {moonrise.strftime("%H:%M %Z")}')
