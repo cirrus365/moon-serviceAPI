@@ -7,6 +7,7 @@ import pytz
 import math
 from feedgen.feed import FeedGenerator
 from timezonefinder import TimezoneFinder
+from geopy.geocoders import Nominatim
 import numpy as np
 import logging
 import sys
@@ -32,6 +33,62 @@ moon = eph['moon']
 sun = eph['sun']
 ts = load.timescale()
 logger.info("Ephemeris data loaded successfully")
+
+def resolve_location_params(request_args):
+    """
+    Resolve location from either city name or lat/lon coordinates.
+    Returns: (lat, lon, tz_name, location_description)
+    """
+    city = request_args.get('city')
+    lat = request_args.get('lat')
+    lon = request_args.get('lon')
+    tz_name = request_args.get('tz', 'UTC')
+    
+    # Priority 1: Use city name if provided
+    if city:
+        try:
+            geolocator = Nominatim(user_agent="moon-service")
+            location = geolocator.geocode(city)
+            if location:
+                lat = location.latitude
+                lon = location.longitude
+                # Auto-detect timezone from coordinates
+                tf = TimezoneFinder()
+                detected_tz = tf.timezone_at(lat=lat, lng=lon)
+                if detected_tz:
+                    tz_name = detected_tz
+                location_desc = location.address
+            else:
+                return None, None, None, f"City '{city}' not found"
+        except Exception as e:
+            logger.error(f"Geocoding error for city '{city}': {e}")
+            return None, None, None, f"Error geocoding city '{city}'"
+    
+    # Priority 2: Use lat/lon if provided
+    elif lat and lon:
+        try:
+            lat = float(lat)
+            lon = float(lon)
+            # Auto-detect timezone if not provided
+            if tz_name == 'UTC':
+                tf = TimezoneFinder()
+                detected_tz = tf.timezone_at(lat=lat, lng=lon)
+                if detected_tz:
+                    tz_name = detected_tz
+            location_desc = f"{lat:.2f}, {lon:.2f}"
+        except (TypeError, ValueError):
+            return None, None, None, "Invalid lat/lon values"
+    else:
+        return None, None, None, "Missing location: provide either 'city' or 'lat'+'lon'"
+    
+    # Validate timezone
+    try:
+        tz = pytz.timezone(tz_name)
+    except:
+        tz = pytz.UTC
+        tz_name = 'UTC'
+    
+    return lat, lon, tz_name, location_desc
 
 def get_moon_distance(t):
     """Calculate the distance from Earth to Moon in kilometers."""
@@ -254,31 +311,33 @@ def index():
     <h1>Moon Service API</h1>
     <p>Available endpoints:</p>
     <ul>
-        <li><code>/api/v1/current?lat=LAT&lon=LON&tz=TIMEZONE</code> - Get current moon data with distance and supermoon info</li>
-        <li><code>/api/v1/next?lat=LAT&lon=LON&tz=TIMEZONE</code> - Get next lunar events including eclipses</li>
-        <li><code>/api/v1/distance?lat=LAT&lon=LON&tz=TIMEZONE</code> - Get moon distance, perigee and apogee info</li>
-        <li><code>/api/v1/eclipses?lat=LAT&lon=LON&tz=TIMEZONE</code> - Get upcoming lunar eclipses</li>
+        <li><code>/api/v1/current?city=CITY_NAME</code> - Get current moon data using city name</li>
+        <li><code>/api/v1/current?lat=LAT&lon=LON&tz=TIMEZONE</code> - Get current moon data with precise coordinates</li>
+        <li><code>/api/v1/next?city=CITY_NAME</code> - Get next lunar events using city name</li>
+        <li><code>/api/v1/next?lat=LAT&lon=LON&tz=TIMEZONE</code> - Get next lunar events with precise coordinates</li>
+        <li><code>/api/v1/distance?city=CITY_NAME</code> - Get moon distance info using city name</li>
+        <li><code>/api/v1/distance?lat=LAT&lon=LON&tz=TIMEZONE</code> - Get moon distance with precise coordinates</li>
+        <li><code>/api/v1/eclipses?city=CITY_NAME</code> - Get upcoming lunar eclipses using city name</li>
+        <li><code>/api/v1/eclipses?lat=LAT&lon=LON&tz=TIMEZONE</code> - Get eclipses with precise coordinates</li>
         <li><code>/api/v1/rss?lat=LAT&lon=LON&tz=TIMEZONE</code> - RSS feed of lunar events</li>
     </ul>
-    <p>Example: <a href="/api/v1/next?lat=40.7&lon=-74.0&tz=America/New_York">/api/v1/next?lat=40.7&lon=-74.0&tz=America/New_York</a></p>
+    <p>Examples:</p>
+    <ul>
+        <li><a href="/api/v1/next?city=London">/api/v1/next?city=London</a> - Using city name</li>
+        <li><a href="/api/v1/next?city=New York">/api/v1/next?city=New York</a> - Multi-word city</li>
+        <li><a href="/api/v1/next?city=Tokyo">/api/v1/next?city=Tokyo</a> - Asian city with automatic timezone</li>
+        <li><a href="/api/v1/current?city=Paris">/api/v1/current?city=Paris</a> - Current moon in Paris</li>
+        <li><a href="/api/v1/next?lat=40.7&lon=-74.0&tz=America/New_York">/api/v1/next?lat=40.7&lon=-74.0&tz=America/New_York</a> - Using coordinates</li>
+    </ul>
+    <p>Note: City names automatically detect timezone and handle daylight saving time.</p>
     """
 
 @app.route('/api/v1/current')
 def api_current():
-    try:
-        lat = float(request.args.get('lat'))
-        lon = float(request.args.get('lon'))
-    except (TypeError, ValueError):
-        return jsonify({'error': 'Missing or invalid lat/lon'}), 400
+    lat, lon, tz_name, location_desc = resolve_location_params(request.args)
     
-    tz_name = request.args.get('tz', 'UTC')
-    
-    # Auto-detect timezone if not provided
-    if tz_name == 'UTC':
-        tf = TimezoneFinder()
-        detected_tz = tf.timezone_at(lat=lat, lng=lon)
-        if detected_tz:
-            tz_name = detected_tz
+    if lat is None or lon is None:
+        return jsonify({'error': location_desc}), 400
     
     try:
         tz = pytz.timezone(tz_name)
@@ -317,7 +376,7 @@ def api_current():
         'local_time_formatted': local_time.strftime('%Y-%m-%d %H:%M:%S %Z'),
         'timezone': tz_name,
         'timezone_abbr': local_time.strftime('%Z'),
-        'location': {'lat': lat, 'lon': lon},
+        'location': {'lat': lat, 'lon': lon, 'description': location_desc},
         'phase': phase_data['phase'],
         'illumination': round(phase_data['illumination'], 1),
         'distance': {
@@ -340,20 +399,10 @@ def api_current():
 
 @app.route('/api/v1/distance')
 def api_distance():
-    try:
-        lat = float(request.args.get('lat'))
-        lon = float(request.args.get('lon'))
-    except (TypeError, ValueError):
-        return jsonify({'error': 'Missing or invalid lat/lon'}), 400
+    lat, lon, tz_name, location_desc = resolve_location_params(request.args)
     
-    tz_name = request.args.get('tz', 'UTC')
-    
-    # Auto-detect timezone if not provided
-    if tz_name == 'UTC':
-        tf = TimezoneFinder()
-        detected_tz = tf.timezone_at(lat=lat, lng=lon)
-        if detected_tz:
-            tz_name = detected_tz
+    if lat is None or lon is None:
+        return jsonify({'error': location_desc}), 400
     
     try:
         tz = pytz.timezone(tz_name)
@@ -372,6 +421,8 @@ def api_distance():
     next_apogee_time, next_apogee_distance = find_moon_apsis(now_utc, search_end, find_perigee=False)
     
     response = {
+        'location': {'lat': lat, 'lon': lon, 'description': location_desc},
+        'timezone': tz_name,
         'current': {
             'distance_km': round(current_distance, 0),
             'distance_miles': round(current_distance * 0.621371, 0),
@@ -405,20 +456,10 @@ def api_distance():
 
 @app.route('/api/v1/eclipses')
 def api_eclipses():
-    try:
-        lat = float(request.args.get('lat'))
-        lon = float(request.args.get('lon'))
-    except (TypeError, ValueError):
-        return jsonify({'error': 'Missing or invalid lat/lon'}), 400
+    lat, lon, tz_name, location_desc = resolve_location_params(request.args)
     
-    tz_name = request.args.get('tz', 'UTC')
-    
-    # Auto-detect timezone if not provided
-    if tz_name == 'UTC':
-        tf = TimezoneFinder()
-        detected_tz = tf.timezone_at(lat=lat, lng=lon)
-        if detected_tz:
-            tz_name = detected_tz
+    if lat is None or lon is None:
+        return jsonify({'error': location_desc}), 400
     
     try:
         tz = pytz.timezone(tz_name)
@@ -446,27 +487,17 @@ def api_eclipses():
         })
     
     return jsonify({
-        'location': {'lat': lat, 'lon': lon},
+        'location': {'lat': lat, 'lon': lon, 'description': location_desc},
         'timezone': tz_name,
         'eclipses': eclipse_list
     })
 
 @app.route('/api/v1/next')
 def api_next():
-    try:
-        lat = float(request.args.get('lat'))
-        lon = float(request.args.get('lon'))
-    except (TypeError, ValueError):
-        return jsonify({'error': 'Missing or invalid lat/lon'}), 400
+    lat, lon, tz_name, location_desc = resolve_location_params(request.args)
     
-    tz_name = request.args.get('tz', 'UTC')
-    
-    # Auto-detect timezone if not provided
-    if tz_name == 'UTC':
-        tf = TimezoneFinder()
-        detected_tz = tf.timezone_at(lat=lat, lng=lon)
-        if detected_tz:
-            tz_name = detected_tz
+    if lat is None or lon is None:
+        return jsonify({'error': location_desc}), 400
     
     try:
         tz = pytz.timezone(tz_name)
@@ -570,7 +601,7 @@ def api_next():
     events.sort(key=lambda x: x['utc_time'])
     
     return jsonify({
-        'location': {'lat': lat, 'lon': lon},
+        'location': {'lat': lat, 'lon': lon, 'description': location_desc},
         'timezone': tz_name,
         'timezone_abbr': local_now.strftime('%Z'),
         'events': events[:15]  # Return next 15 events

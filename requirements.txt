@@ -4,3 +4,4 @@ pytz
 feedgen
 timezonefinder
 gunicorn==23.0.0
+geopy
