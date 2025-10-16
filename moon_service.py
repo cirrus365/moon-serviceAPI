@@ -364,6 +364,10 @@ def api_current():
     astro = location.at(t).observe(moon)
     alt, az, _ = astro.apparent().altaz()
     
+    # Determine visibility
+    is_visible = alt.degrees > 0
+    visibility_description = f"visible at {alt.degrees:.1f}° altitude" if is_visible else "below horizon"
+    
     # Convert to local time
     local_time = now_utc.astimezone(tz)
     
@@ -385,6 +389,8 @@ def api_current():
             'earth_radii': round(distance_km / 6371, 2)
         },
         'is_supermoon': is_super,
+        'is_visible': is_visible,
+        'visibility': visibility_description,
         'altitude': alt.degrees,
         'azimuth': az.degrees,
         'today': {
@@ -415,6 +421,14 @@ def api_distance():
     t = ts.utc(now_utc)
     current_distance = get_moon_distance(t)
     
+    # Calculate moon position to determine visibility
+    observer = wgs84.latlon(lat, lon)
+    location = earth + observer
+    astro = location.at(t).observe(moon)
+    alt, az, _ = astro.apparent().altaz()
+    is_visible = alt.degrees > 0
+    visibility_description = f"visible at {alt.degrees:.1f}° altitude" if is_visible else "below horizon"
+    
     # Find next perigee and apogee
     search_end = now_utc + timedelta(days=30)
     next_perigee_time, next_perigee_distance = find_moon_apsis(now_utc, search_end, find_perigee=True)
@@ -426,7 +440,11 @@ def api_distance():
         'current': {
             'distance_km': round(current_distance, 0),
             'distance_miles': round(current_distance * 0.621371, 0),
-            'earth_radii': round(current_distance / 6371, 2)
+            'earth_radii': round(current_distance / 6371, 2),
+            'is_visible': is_visible,
+            'visibility': visibility_description,
+            'altitude': alt.degrees,
+            'azimuth': az.degrees
         },
         'next_perigee': None,
         'next_apogee': None
@@ -523,6 +541,12 @@ def api_next():
             utc_time = t.utc_datetime()
             local_time = utc_time.replace(tzinfo=timezone.utc).astimezone(tz)
             
+            # Check if moon will be visible at this time
+            location = earth + observer
+            astro = location.at(t).observe(moon)
+            alt, _, _ = astro.apparent().altaz()
+            is_visible = alt.degrees > 0
+            
             # Check if this full moon is a supermoon
             extra_info = ""
             if phase_name == 'Full Moon':
@@ -536,7 +560,9 @@ def api_next():
                 'utc_time': utc_time.isoformat(),
                 'local_time': local_time.isoformat(),
                 'local_time_formatted': local_time.strftime('%Y-%m-%d %H:%M %Z'),
-                'timezone': tz_name
+                'timezone': tz_name,
+                'is_visible': is_visible,
+                'altitude': alt.degrees if is_visible else None
             })
     
     # Find next moonrise and moonset
@@ -556,7 +582,9 @@ def api_next():
             'utc_time': utc_time.isoformat(),
             'local_time': local_time.isoformat(),
             'local_time_formatted': local_time.strftime('%Y-%m-%d %H:%M %Z'),
-            'timezone': tz_name
+            'timezone': tz_name,
+            'is_visible': None,  # Not applicable for rise/set events
+            'altitude': None
         })
     
     # Add next perigee and apogee
@@ -566,22 +594,40 @@ def api_next():
     
     if next_perigee_time:
         local_time = next_perigee_time.astimezone(tz)
+        # Check visibility at perigee time
+        t_perigee = ts.utc(next_perigee_time)
+        location = earth + observer
+        astro = location.at(t_perigee).observe(moon)
+        alt, _, _ = astro.apparent().altaz()
+        is_visible = alt.degrees > 0
+        
         events.append({
             'event': f'Perigee ({round(next_perigee_distance, 0)} km)',
             'utc_time': next_perigee_time.isoformat(),
             'local_time': local_time.isoformat(),
             'local_time_formatted': local_time.strftime('%Y-%m-%d %H:%M %Z'),
-            'timezone': tz_name
+            'timezone': tz_name,
+            'is_visible': is_visible,
+            'altitude': alt.degrees if is_visible else None
         })
     
     if next_apogee_time:
         local_time = next_apogee_time.astimezone(tz)
+        # Check visibility at apogee time
+        t_apogee = ts.utc(next_apogee_time)
+        location = earth + observer
+        astro = location.at(t_apogee).observe(moon)
+        alt, _, _ = astro.apparent().altaz()
+        is_visible = alt.degrees > 0
+        
         events.append({
             'event': f'Apogee ({round(next_apogee_distance, 0)} km)',
             'utc_time': next_apogee_time.isoformat(),
             'local_time': local_time.isoformat(),
             'local_time_formatted': local_time.strftime('%Y-%m-%d %H:%M %Z'),
-            'timezone': tz_name
+            'timezone': tz_name,
+            'is_visible': is_visible,
+            'altitude': alt.degrees if is_visible else None
         })
     
     # Add next lunar eclipse if within 60 days
@@ -594,7 +640,9 @@ def api_next():
             'utc_time': eclipse['time'].isoformat(),
             'local_time': local_time.isoformat(),
             'local_time_formatted': local_time.strftime('%Y-%m-%d %H:%M %Z'),
-            'timezone': tz_name
+            'timezone': tz_name,
+            'is_visible': eclipse['visible'],
+            'altitude': None  # Could calculate if needed
         })
     
     # Sort all events by time
