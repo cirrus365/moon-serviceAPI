@@ -1,0 +1,22 @@
+version: '3.8'
+
+networks:
+  caddy:
+    external: true
+
+services:
+  moon-service:
+    image: cmos333/moon-service:latest
+    restart: unless-stopped
+    networks:
+      - caddy
+    ports:
+      - "8000:8000"
+
+  lunar-events-ical:
+    image: cmos333/lunar-events-ical:latest
+    restart: unless-stopped
+    networks:
+      - caddy
+    ports:
+      - "8001:8000"
