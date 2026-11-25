@@ -1,2 +1,6 @@
 .aider*
 de421.bsp
+.venv/
+__pycache__/
+.pytest_cache/
+.coverage

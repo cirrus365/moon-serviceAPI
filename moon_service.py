@@ -1,16 +1,19 @@
 # moon_service.py
-from flask import Flask, request, jsonify, Response
-from skyfield.api import load, wgs84
+from flask import Flask, request, jsonify, Response, g
+from skyfield.api import load, load_file, wgs84
 from skyfield import almanac, eclipselib
+from skyfield.searchlib import find_maxima, find_minima
 from datetime import datetime, timedelta, timezone
 import pytz
-import math
 from feedgen.feed import FeedGenerator
-from timezonefinder import TimezoneFinder
-from geopy.geocoders import Nominatim
-import numpy as np
+from zoneinfo import ZoneInfo
+from locations import LocationError, resolve_location_params
+from response_cache import ResponseCache
 import logging
+import hmac
+import os
 import sys
+from pathlib import Path
 
 # Configure logging for production
 logging.basicConfig(
@@ -21,117 +24,64 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 app = Flask(__name__)
+response_cache = ResponseCache()
+
+if os.environ.get('RAPIDAPI_AUTH_REQUIRED', '').lower() in ('1', 'true', 'yes') and not os.environ.get('RAPIDAPI_PROXY_SECRET'):
+    raise RuntimeError('RAPIDAPI_AUTH_REQUIRED requires RAPIDAPI_PROXY_SECRET')
+
+
+@app.before_request
+def authenticate_and_check_cache():
+    if request.path == '/health':
+        return None
+    secret = os.environ.get('RAPIDAPI_PROXY_SECRET', '')
+    if secret and not hmac.compare_digest(
+            secret.encode(), request.headers.get('X-RapidAPI-Proxy-Secret', '').encode()):
+        return jsonify({'error': 'Forbidden'}), 403
+    return response_cache.lookup()
+
+
+@app.after_request
+def cache_response(response):
+    return response_cache.store(response, local_day_bounds)
 
 # Configure Flask to handle proxy headers for HTTPS
 app.config['PREFERRED_URL_SCHEME'] = 'https'
 
 # Initialize ephemeris and timescale
 logger.info("Loading ephemeris data...")
-eph = load('de421.bsp')
+ephemeris_path = os.environ.get('EPHEMERIS_PATH', str(Path(__file__).resolve().parent / 'de421.bsp'))
+eph = load_file(ephemeris_path)
 earth = eph['earth']
 moon = eph['moon']
 sun = eph['sun']
 ts = load.timescale()
 logger.info("Ephemeris data loaded successfully")
 
-def resolve_location_params(request_args):
-    """
-    Resolve location from either city name or lat/lon coordinates.
-    Returns: (lat, lon, tz_name, location_description)
-    """
-    city = request_args.get('city')
-    lat = request_args.get('lat')
-    lon = request_args.get('lon')
-    tz_name = request_args.get('tz', 'UTC')
-    
-    # Priority 1: Use city name if provided
-    if city:
-        try:
-            geolocator = Nominatim(user_agent="moon-service")
-            location = geolocator.geocode(city)
-            if location:
-                lat = location.latitude
-                lon = location.longitude
-                # Auto-detect timezone from coordinates
-                tf = TimezoneFinder()
-                detected_tz = tf.timezone_at(lat=lat, lng=lon)
-                if detected_tz:
-                    tz_name = detected_tz
-                location_desc = location.address
-            else:
-                return None, None, None, f"City '{city}' not found"
-        except Exception as e:
-            logger.error(f"Geocoding error for city '{city}': {e}")
-            return None, None, None, f"Error geocoding city '{city}'"
-    
-    # Priority 2: Use lat/lon if provided
-    elif lat and lon:
-        try:
-            lat = float(lat)
-            lon = float(lon)
-            # Auto-detect timezone if not provided
-            if tz_name == 'UTC':
-                tf = TimezoneFinder()
-                detected_tz = tf.timezone_at(lat=lat, lng=lon)
-                if detected_tz:
-                    tz_name = detected_tz
-            location_desc = f"{lat:.2f}, {lon:.2f}"
-        except (TypeError, ValueError):
-            return None, None, None, "Invalid lat/lon values"
-    else:
-        return None, None, None, "Missing location: provide either 'city' or 'lat'+'lon'"
-    
-    # Validate timezone
-    try:
-        tz = pytz.timezone(tz_name)
-    except:
-        tz = pytz.UTC
-        tz_name = 'UTC'
-    
-    return lat, lon, tz_name, location_desc
-
 def get_moon_distance(t):
-    """Calculate the distance from Earth to Moon in kilometers."""
-    e = earth.at(t)
-    m = e.observe(moon)
-    distance_au = m.distance().au
-    distance_km = distance_au * 149597870.7  # Convert AU to km
-    return distance_km
+    """Geometric centre-to-centre distance at the same instant, in km."""
+    return (moon - earth).at(t).distance().km
 
 def find_moon_apsis(start_time, end_time, find_perigee=True):
     """Find the next perigee or apogee within the given time range."""
-    # Sample every 6 hours to find extrema
-    num_samples = int((end_time - start_time).total_seconds() / (6 * 3600))
-    times = []
-    distances = []
-    
-    for i in range(num_samples):
-        sample_time = start_time + timedelta(hours=i * 6)
-        t = ts.utc(sample_time)
-        distance = get_moon_distance(t)
-        times.append(sample_time)
-        distances.append(distance)
-    
-    # Find local minima (perigee) or maxima (apogee)
-    extrema = []
-    for i in range(1, len(distances) - 1):
-        if find_perigee:
-            if distances[i] < distances[i-1] and distances[i] < distances[i+1]:
-                extrema.append((times[i], distances[i]))
-        else:
-            if distances[i] > distances[i-1] and distances[i] > distances[i+1]:
-                extrema.append((times[i], distances[i]))
-    
-    if extrema:
-        # Return the first extremum found
-        return extrema[0]
+    def distance(t):
+        return get_moon_distance(t)
+
+    distance.step_days = 2.0
+    search = find_minima if find_perigee else find_maxima
+    # Padding lets the search bracket extrema close to either boundary.
+    times, distances = search(ts.utc(start_time - timedelta(days=3)),
+                              ts.utc(end_time + timedelta(days=3)), distance)
+    for event_time, event_distance in zip(times, distances):
+        dt = event_time.utc_datetime()
+        if start_time <= dt <= end_time:
+            return dt, float(event_distance)
     return None, None
 
 def is_supermoon(t, phase_data):
     """
     Determine if the current moon qualifies as a supermoon.
-    A supermoon occurs when a full moon coincides with the moon being 
-    within 90% of its closest approach to Earth.
+    This API uses >= 98% illumination and a distance below 360,000 km.
     """
     # Check if it's near a full moon (within 98% illumination)
     if phase_data['illumination'] < 98:
@@ -188,14 +138,7 @@ def find_lunar_eclipses(start_time, end_time, observer_location=None):
 
 def get_moon_phase(t):
     """Calculate the moon phase for a given time."""
-    e = earth.at(t)
-    s = e.observe(sun).apparent()
-    m = e.observe(moon).apparent()
-    
-    _, slon, _ = s.ecliptic_latlon()
-    _, mlon, _ = m.ecliptic_latlon()
-    
-    phase_angle = (mlon.degrees - slon.degrees) % 360
+    phase_angle = float(almanac.moon_phase(eph, t).degrees)
     
     # Determine phase name
     if phase_angle < 11.25:
@@ -218,7 +161,7 @@ def get_moon_phase(t):
         phase_name = "New Moon"
     
     # Calculate illumination percentage (0-100)
-    illumination = (1 - math.cos(math.radians(phase_angle))) / 2 * 100
+    illumination = float(earth.at(t).observe(moon).fraction_illuminated(sun) * 100)
     
     return {
         'phase': phase_name,
@@ -226,30 +169,35 @@ def get_moon_phase(t):
         'angle': phase_angle
     }
 
-def get_todays_moon_events(ts, observer, tz):
+def local_day_bounds(now_utc, tz):
+    """Return UTC bounds of the local calendar day, including DST changes."""
+    zone = ZoneInfo(tz.zone)
+    day = now_utc.astimezone(zone).date()
+    start = datetime.combine(day, datetime.min.time(), tzinfo=zone)
+    end = datetime.combine(day + timedelta(days=1), datetime.min.time(), tzinfo=zone)
+    return start.astimezone(timezone.utc), end.astimezone(timezone.utc)
+
+
+def moon_rise_set_events(start, end, observer):
+    """Return actual horizon crossings, excluding polar transit substitutes."""
+    location = earth + observer
+    events = []
+    for search, is_rise in ((almanac.find_risings, True), (almanac.find_settings, False)):
+        times, crossings = search(location, moon, ts.utc(start), ts.utc(end))
+        events.extend((t, is_rise) for t, crossed in zip(times, crossings) if crossed)
+    return sorted(events, key=lambda event: event[0].tt)
+
+
+def get_todays_moon_events(ts, observer, tz, now_utc=None):
     """Get today's moonrise and moonset times in the given timezone."""
     # Get current time properly
-    now_utc = datetime.now(timezone.utc)
-    local_now = now_utc.astimezone(tz)
-    
-    # Get start and end of today in local timezone
-    local_midnight = local_now.replace(hour=0, minute=0, second=0, microsecond=0)
-    local_next_midnight = local_midnight + timedelta(days=1)
-    
-    # Convert back to UTC for calculations
-    utc_start = local_midnight.astimezone(timezone.utc)
-    utc_end = local_next_midnight.astimezone(timezone.utc)
-    
-    t0 = ts.utc(utc_start)
-    t1 = ts.utc(utc_end)
-    
-    f = almanac.risings_and_settings(eph, moon, observer)
-    times, rises = almanac.find_discrete(t0, t1, f)
+    now_utc = now_utc or datetime.now(timezone.utc)
+    utc_start, utc_end = local_day_bounds(now_utc, tz)
     
     moonrise = None
     moonset = None
     
-    for t, is_rise in zip(times, rises):
+    for t, is_rise in moon_rise_set_events(utc_start, utc_end, observer):
         utc_time = t.utc_datetime()
         local_time = utc_time.replace(tzinfo=timezone.utc).astimezone(tz)
         if is_rise and moonrise is None:
@@ -272,35 +220,25 @@ def format_datetime_with_tz(dt, tz):
 
 def next_lunar_event(ts, observer, event_type='full'):
     """Find the next lunar event (new, first quarter, full, last quarter)."""
-    now = ts.now()
-    t0 = ts.utc(now.utc_datetime())
-    t1 = ts.utc(now.utc_datetime() + timedelta(days=60))
-    
-    if event_type == 'new':
-        target_phase = 0
-    elif event_type == 'first_quarter':
-        target_phase = 1
-    elif event_type == 'full':
-        target_phase = 2
-    elif event_type == 'last_quarter':
-        target_phase = 3
-    else:
-        return None
-    
-    f = almanac.moon_phases(eph)
-    times, phases = almanac.find_discrete(t0, t1, f)
-    
-    for t, phase in zip(times, phases):
-        if phase == target_phase:
-            return t
-    
-    return None
+    return next_lunar_events(ts.now().utc_datetime()).get(event_type)
 
-def get_days_to_next_full_moon(ts, observer):
+
+def next_lunar_events(now_utc):
+    """Find each next primary phase with one almanac search."""
+    names = ('new', 'first_quarter', 'full', 'last_quarter')
+    times, phases = almanac.find_discrete(ts.utc(now_utc),
+                                          ts.utc(now_utc + timedelta(days=35)),
+                                          almanac.moon_phases(eph))
+    result = {}
+    for t, phase in zip(times, phases):
+        result.setdefault(names[int(phase)], t)
+    return result
+
+def get_days_to_next_full_moon(ts, observer, now_utc=None, phases=None):
     """Calculate the number of days until the next full moon."""
-    t = next_lunar_event(ts, observer, 'full')
+    now_utc = now_utc or datetime.now(timezone.utc)
+    t = (phases if phases is not None else next_lunar_events(now_utc)).get('full')
     if t is not None:
-        now_utc = datetime.now(timezone.utc)
         full_moon_utc = t.utc_datetime().replace(tzinfo=timezone.utc)
         delta = full_moon_utc - now_utc
         # Return fractional days
@@ -342,20 +280,18 @@ def index():
         <li><a href="/api/v1/next?lat=40.7&lon=-74.0&tz=America/New_York">/api/v1/next?lat=40.7&lon=-74.0&tz=America/New_York</a> - Using coordinates</li>
     </ul>
     <p>Note: City names automatically detect timezone and handle daylight saving time.</p>
+    <p>City lookup uses <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> when using the default geocoder.</p>
     """
+
+
+@app.route('/health')
+def health():
+    return jsonify({'status': 'ok'})
 
 @app.route('/api/v1/current')
 def api_current():
     lat, lon, tz_name, location_desc = resolve_location_params(request.args)
-    
-    if lat is None or lon is None:
-        return jsonify({'error': location_desc}), 400
-    
-    try:
-        tz = pytz.timezone(tz_name)
-    except:
-        tz = pytz.UTC
-        tz_name = 'UTC'
+    tz = pytz.timezone(tz_name)
     
     # Get current time properly
     now_utc = datetime.now(timezone.utc)
@@ -384,10 +320,10 @@ def api_current():
     local_time = now_utc.astimezone(tz)
     
     # Get today's moonrise and moonset
-    moonrise, moonset = get_todays_moon_events(ts, observer, tz)
+    moonrise, moonset = get_todays_moon_events(ts, observer, tz, now_utc)
     
     # Get days to next full moon
-    days_to_full, next_full_moon_utc = get_days_to_next_full_moon(ts, observer)
+    days_to_full, next_full_moon_utc = get_days_to_next_full_moon(ts, observer, now_utc)
     
     response = {
         'utc_time': now_utc.isoformat(),
@@ -427,15 +363,7 @@ def api_current():
 @app.route('/api/v1/distance')
 def api_distance():
     lat, lon, tz_name, location_desc = resolve_location_params(request.args)
-    
-    if lat is None or lon is None:
-        return jsonify({'error': location_desc}), 400
-    
-    try:
-        tz = pytz.timezone(tz_name)
-    except:
-        tz = pytz.UTC
-        tz_name = 'UTC'
+    tz = pytz.timezone(tz_name)
     
     # Get current time and distance
     now_utc = datetime.now(timezone.utc)
@@ -496,15 +424,7 @@ def api_distance():
 @app.route('/api/v1/eclipses')
 def api_eclipses():
     lat, lon, tz_name, location_desc = resolve_location_params(request.args)
-    
-    if lat is None or lon is None:
-        return jsonify({'error': location_desc}), 400
-    
-    try:
-        tz = pytz.timezone(tz_name)
-    except:
-        tz = pytz.UTC
-        tz_name = 'UTC'
+    tz = pytz.timezone(tz_name)
     
     observer = wgs84.latlon(lat, lon)
     
@@ -534,15 +454,7 @@ def api_eclipses():
 @app.route('/api/v1/next')
 def api_next():
     lat, lon, tz_name, location_desc = resolve_location_params(request.args)
-    
-    if lat is None or lon is None:
-        return jsonify({'error': location_desc}), 400
-    
-    try:
-        tz = pytz.timezone(tz_name)
-    except:
-        tz = pytz.UTC
-        tz_name = 'UTC'
+    tz = pytz.timezone(tz_name)
     
     observer = wgs84.latlon(lat, lon)
     
@@ -553,11 +465,12 @@ def api_next():
     events = []
     
     # Find next moon phases
+    phases = next_lunar_events(now_utc)
     for phase_type, phase_name in [('new', 'New Moon'), 
                                    ('first_quarter', 'First Quarter'),
                                    ('full', 'Full Moon'),
                                    ('last_quarter', 'Last Quarter')]:
-        t = next_lunar_event(ts, observer, phase_type)
+        t = phases.get(phase_type)
         if t is not None:
             utc_time = t.utc_datetime()
             local_time = utc_time.replace(tzinfo=timezone.utc).astimezone(tz)
@@ -587,14 +500,7 @@ def api_next():
             })
     
     # Find next moonrise and moonset
-    now = ts.now()
-    t0 = ts.utc(now.utc_datetime())
-    t1 = ts.utc(now.utc_datetime() + timedelta(days=2))
-    
-    f = almanac.risings_and_settings(eph, moon, observer)
-    times, rises = almanac.find_discrete(t0, t1, f)
-    
-    for t, is_rise in zip(times, rises):
+    for t, is_rise in moon_rise_set_events(now_utc, now_utc + timedelta(days=2), observer):
         utc_time = t.utc_datetime()
         local_time = utc_time.replace(tzinfo=timezone.utc).astimezone(tz)
         is_rise_bool = bool(is_rise)  # Ensure native Python bool
@@ -679,26 +585,9 @@ def api_next():
 
 @app.route('/api/v1/rss')
 def api_rss():
-    try:
-        lat = float(request.args.get('lat'))
-        lon = float(request.args.get('lon'))
-    except (TypeError, ValueError):
-        return "Missing or invalid lat/lon", 400
-    
-    tz_name = request.args.get('tz', 'UTC')
-    
-    # Auto-detect timezone if not provided
-    if tz_name == 'UTC':
-        tf = TimezoneFinder()
-        detected_tz = tf.timezone_at(lat=lat, lng=lon)
-        if detected_tz:
-            tz_name = detected_tz
-    
-    try:
-        tz = pytz.timezone(tz_name)
-    except:
-        tz = pytz.UTC
-        tz_name = 'UTC'
+    lat, lon, tz_name, location_desc = resolve_location_params(request.args)
+    g.cache_timezone = tz_name
+    tz = pytz.timezone(tz_name)
     
     observer = wgs84.latlon(lat, lon)
     
@@ -731,10 +620,11 @@ def api_rss():
     local_time_now = now_utc.astimezone(tz)
     
     # Get today's moonrise and moonset
-    moonrise, moonset = get_todays_moon_events(ts, observer, tz)
+    moonrise, moonset = get_todays_moon_events(ts, observer, tz, now_utc)
     
     # Get days to next full moon
-    days_to_full, next_full_moon_utc = get_days_to_next_full_moon(ts, observer)
+    phases = next_lunar_events(now_utc)
+    days_to_full, next_full_moon_utc = get_days_to_next_full_moon(ts, observer, now_utc, phases)
     
     # Add current moon status as first item
     fe_current = fg.add_entry()
@@ -784,7 +674,7 @@ def api_rss():
                                    ('first_quarter', 'First Quarter'),
                                    ('full', 'Full Moon'),
                                    ('last_quarter', 'Last Quarter')]:
-        t = next_lunar_event(ts, observer, phase_type)
+        t = phases.get(phase_type)
         if t is not None:
             utc_time = t.utc_datetime()
             local_time = utc_time.replace(tzinfo=timezone.utc).astimezone(tz)
@@ -806,14 +696,7 @@ def api_rss():
             })
     
     # Find next moonrise and moonset
-    now = ts.now()
-    t0 = ts.utc(now.utc_datetime())
-    t1 = ts.utc(now.utc_datetime() + timedelta(days=7))
-    
-    f = almanac.risings_and_settings(eph, moon, observer)
-    times, rises = almanac.find_discrete(t0, t1, f)
-    
-    for t, is_rise in zip(times, rises):
+    for t, is_rise in moon_rise_set_events(now_utc, now_utc + timedelta(days=7), observer):
         utc_time = t.utc_datetime()
         local_time = utc_time.replace(tzinfo=timezone.utc).astimezone(tz)
         is_rise_bool = bool(is_rise)  # Ensure native Python bool
@@ -874,6 +757,11 @@ def api_rss():
     return Response(fg.rss_str(pretty=True), mimetype='application/rss+xml')
 
 # Error handlers for production
+@app.errorhandler(LocationError)
+def location_error(error):
+    return jsonify({'error': str(error)}), error.status
+
+
 @app.errorhandler(404)
 def not_found(error):
     return jsonify({'error': 'Not found'}), 404

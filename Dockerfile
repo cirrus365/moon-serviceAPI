@@ -1,23 +1,23 @@
-FROM python:3.14-slim
+FROM python:3.12-slim
 
 WORKDIR /app
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    OPENBLAS_NUM_THREADS=1 \
+    OMP_NUM_THREADS=1
 
-# Copy requirements first for better caching
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+# Some architectures need to compile timezonefinder's C extension.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends build-essential libffi-dev \
+    && pip install --no-cache-dir -r requirements.txt \
+    && apt-get purge -y build-essential libffi-dev \
+    && apt-get autoremove -y \
+    && rm -rf /var/lib/apt/lists/*
 
-# Copy application files
-COPY moon_service.py .
-
-# Download the DE421 ephemeris file from NASA JPL
+# Bundle the ephemeris at build time; requests and cold starts need no download.
 RUN python -c "from skyfield.api import load; load('de421.bsp')"
+COPY moon_service.py locations.py response_cache.py gunicorn.conf.py ./
 
-# Expose port 8000 (standard gunicorn port)
 EXPOSE 8000
-
-# Run gunicorn with production settings
-# - 4 workers (adjust based on your server's CPU cores)
-# - Bind to all interfaces on port 8000
-# - Set timeout to 120 seconds for longer calculations
-# - Enable access logging
-CMD ["gunicorn", "--workers=2", "--bind=0.0.0.0:8000", "--timeout=120", "--access-logfile=-", "--error-logfile=-", "moon_service:app"]
+CMD ["gunicorn", "-c", "gunicorn.conf.py", "moon_service:app"]
