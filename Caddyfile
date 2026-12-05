@@ -1,0 +1,3 @@
+moon-api.noip.at {
+    reverse_proxy moon-service:8000
+}
