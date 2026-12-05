@@ -5,6 +5,20 @@ networks:
     external: true
 
 services:
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    networks:
+      - caddy
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
   moon-service:
     image: cmos333/moon-service:latest
     restart: unless-stopped
@@ -20,3 +34,7 @@ services:
       - caddy
     ports:
       - "8001:8000"
+
+volumes:
+  caddy_data:
+  caddy_config:
