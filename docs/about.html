@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b1020">
+  <meta name="description" content="Learn how Moon Service API calculates lunar phases, positions and events.">
+  <title>About · Moon Service API</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="page">
+    <header class="header">
+      <a class="brand" href="./"><span class="brand-icon" aria-hidden="true">☾</span> <span class="brand-name">Moon Service API</span></a>
+      <nav aria-label="Main navigation"><a class="nav-link" href="about.html" aria-current="page">About</a></nav>
+    </header>
+
+    <main class="about">
+      <div class="about-heading">
+        <div class="section-label">THE SCIENCE BEHIND THE SKY</div>
+        <h1>About Moon Service API</h1>
+        <p>From the Moon’s phase to its next rise, a little astronomy goes a long way.</p>
+      </div>
+
+      <div class="about-grid">
+        <section class="panel about-card about-overview">
+          <div class="section-label">01 / THE SERVICE</div>
+          <h2>What is Moon Service API?</h2>
+          <p>Moon Service API calculates lunar information for a location on Earth. It provides the current phase and illumination, position, rise and set times, distance, upcoming lunar events and eclipses.</p>
+          <p>The dashboard sends your chosen city or coordinates to the API and turns the response into an easy-to-read view. You can also explore the raw response or get the results as an RSS feed.</p>
+        </section>
+
+        <section class="panel about-card">
+          <div class="section-label">02 / THE ASTRONOMY</div>
+          <h2>Calculating the Moon</h2>
+          <p>The service uses <a href="https://rhodesmill.org/skyfield/">Skyfield</a>, a Python astronomy library, together with NASA JPL’s <strong>DE421 ephemeris</strong>—a set of data describing the positions of solar-system bodies over time.</p>
+          <p>Skyfield uses those positions to calculate phases, illumination, distances and the Moon’s apparent position in your sky, as well as to find events such as moonrise, moonset and eclipses.</p>
+        </section>
+
+        <section class="panel about-card">
+          <div class="section-label">03 / YOUR LOCATION</div>
+          <h2>Local times and places</h2>
+          <p>Enter coordinates directly, or provide a city name to look up its coordinates. City lookup uses <a href="https://nominatim.org/">Nominatim</a> by default, with data © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>.</p>
+          <p>A timezone is detected from the coordinates unless you supply one. The API uses it to show local times and determine the boundaries of the local day.</p>
+        </section>
+
+        <section class="panel about-card">
+          <div class="section-label">04 / THE TECHNOLOGY</div>
+          <h2>How it all connects</h2>
+          <p>The API is built with <strong>Python</strong> and <a href="https://flask.palletsprojects.com/">Flask</a>. It returns JSON for the dashboard and also offers an RSS feed. Calculations use the locally stored ephemeris, and recent successful responses are cached to make repeat requests faster.</p>
+          <p>The dashboard itself is a static HTML, CSS and JavaScript site. It talks to the API over HTTPS.</p>
+        </section>
+
+        <section class="panel about-card">
+          <div class="section-label">05 / READING THE RESULTS</div>
+          <h2>A note on visibility</h2>
+          <p>“Above the horizon” means the Moon’s centre is geometrically above the horizon. It does not account for daylight, clouds or terrain. Eclipse visibility is evaluated at the moment of maximum eclipse.</p>
+          <p>Moonrise or moonset may be unavailable when no crossing occurs on the local day. Distances are measured from Earth’s centre to the Moon’s centre.</p>
+        </section>
+      </div>
+
+      <div class="about-links">
+        <a class="about-action" href="./">← Back to the dashboard</a>
+        <a href="https://github.com/cirrus365/moon-serviceAPI">View the project on GitHub ↗</a>
+      </div>
+    </main>
+    <footer><span>Powered by Moon Service API</span></footer>
+  </div>
+</body>
+</html>
