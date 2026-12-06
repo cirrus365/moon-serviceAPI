@@ -5,22 +5,19 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#0b1020">
   <meta name="description" content="Explore the Moon from wherever you are.">
-  <title>Moon Service · Your lunar outlook</title>
+  <title>Moon Service API</title>
   <link rel="stylesheet" href="style.css">
   <script src="app.js" defer></script>
 </head>
 <body>
   <div class="page">
     <header class="header">
-      <a class="brand" href="./"><span class="brand-icon" aria-hidden="true">☾</span> MOON SERVICE</a>
-      <span class="header-note">A little closer to the sky</span>
+      <a class="brand" href="./"><span class="brand-icon" aria-hidden="true">☾</span> <span class="brand-name">Moon Service API</span></a>
     </header>
 
     <main>
       <section class="intro">
-        <div class="eyebrow"><span class="dot"></span> YOUR LUNAR OUTLOOK</div>
-        <h1>Look up.<br><span>There’s more to see.</span></h1>
-        <p>Find out what the Moon is up to, wherever you are.</p>
+        <h1>Find out what the Moon is up to, wherever you are.</h1>
       </section>
 
       <div class="layout">
@@ -59,15 +56,15 @@
         </aside>
 
         <section class="results" aria-labelledby="results-title">
-          <div class="results-heading"><div><div class="section-label">02 / THE SKY ABOVE</div><h2 id="results-title">Your lunar outlook</h2></div><span class="sparkle" aria-hidden="true">✳</span></div>
+          <div class="results-heading"><div><div class="section-label">02 / THE SKY ABOVE</div><h2 id="results-title">Moon data</h2></div><span class="sparkle" aria-hidden="true">✳</span></div>
           <div id="status" class="status" role="status" aria-live="polite"></div>
-          <div id="empty" class="panel empty"><span class="empty-moon" aria-hidden="true">☾</span><h3>There’s a whole sky waiting.</h3><p>Choose a location and explore your lunar outlook.</p></div>
+          <div id="empty" class="panel empty"><span class="empty-moon" aria-hidden="true">☾</span><h3>input a location to see lunar info's!</h3></div>
           <div id="result-content" aria-live="polite"></div>
           <details id="raw-details" class="raw panel" hidden><summary>View raw response</summary><pre id="raw-output"></pre></details>
         </section>
       </div>
     </main>
-    <footer><span>MADE FOR MOON WATCHERS <span aria-hidden="true">✦</span></span><span>Powered by Moon Service API</span></footer>
+    <footer><span>Powered by Moon Service API</span></footer>
   </div>
 </body>
 </html>
