@@ -39,7 +39,7 @@ button:hover { background: #e7dafd; }
 button:disabled { opacity: .7; cursor: wait; }
 .attribution { font-size: .68rem; line-height: 1.5; color: #9399ab; margin: 10px 0 0; }
 a { color: #cfc1ec; }
-.results-heading { display: flex; justify-content: space-between; align-items: center; padding: 4px 2px 12px; }
+.results-heading { display: flex; justify-content: space-between; align-items: center; padding: 18px 2px 12px; }
 .results-heading h2 { font-size: 1.35rem; margin-bottom: 0; }
 .sparkle { color: #dcc9a6; font-size: 1.6rem; }
 .empty { min-height: 260px; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; padding: 24px; }
@@ -84,6 +84,7 @@ pre { margin: 16px 0 0; max-height: 400px; overflow: auto; color: #c2c7d8; font-
 .about-action { color: #1b1630; background: #d4c4f2; border-radius: 8px; padding: 11px 15px; font-weight: 700; text-decoration: none; }
 .about-action:hover { background: #e7dafd; }
 footer { display: flex; justify-content: flex-end; gap: 15px; border-top: 1px solid #ffffff14; margin-top: 14px; padding: 12px 0 16px; font-size: .65rem; letter-spacing: .08em; }
+@media (min-width: 761px) { .layout:has(.cards):not(:has(.raw[open])) .search-panel { align-self: stretch; } }
 @media (min-width: 1000px) and (max-height: 700px) { .header { height: 48px; } .intro { padding: 8px 0; } .layout { grid-template-columns: 340px minmax(0, 1fr); } .muted { font-size: .8rem; } .hero { padding: 16px; } .card { padding: 12px; } footer { margin-top: 2px; padding: 7px 0; } }
-@media (max-width: 760px) { .page { padding: 0 20px; } .header { height: 64px; gap: 18px; } .intro { padding: 30px 0 24px; } .layout, .about-grid { grid-template-columns: 1fr; } .about-overview { grid-column: auto; } footer { margin-top: 30px; flex-wrap: wrap; } }
+@media (max-width: 760px) { .page { padding: 0 20px; } .header { height: 64px; gap: 18px; } .intro { padding: 30px 0 24px; } .layout, .about-grid { grid-template-columns: 1fr; } .results-heading { padding-top: 4px; } .about-overview { grid-column: auto; } footer { margin-top: 30px; flex-wrap: wrap; } }
 @media (max-width: 420px) { .header { gap: 12px; } .brand { gap: 8px; } .brand-name { font-size: 1.05rem; } .hero { gap: 17px; padding: 18px; } .moon-emoji { font-size: 3.8rem; } .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } .event { align-items: start; flex-direction: column; gap: 7px; } .event-time { text-align: left; } }
