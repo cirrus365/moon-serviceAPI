@@ -177,3 +177,55 @@ def test_required_secret_fails_closed_at_startup():
                             capture_output=True, text=True, timeout=10)
     assert result.returncode != 0
     assert 'RAPIDAPI_AUTH_REQUIRED requires RAPIDAPI_PROXY_SECRET' in result.stderr
+
+
+def test_cors_allowed_origin_on_success_errors_and_cache_hits(client, monkeypatch):
+    monkeypatch.setenv('CORS_ALLOWED_ORIGINS', 'https://cirrus365.github.io, https://example.org')
+    path = '/api/v1/current?lat=40.7&lon=-74&tz=UTC'
+    first = client.get(path, headers={'Origin': 'https://cirrus365.github.io'})
+    cached = client.get(path, headers={'Origin': 'https://example.org'})
+    blocked = client.get(path, headers={'Origin': 'https://untrusted.example'})
+    invalid = client.get('/api/v1/current?lat=91&lon=0', headers={'Origin': 'https://cirrus365.github.io'})
+
+    assert first.headers['X-Cache'] == 'MISS'
+    assert first.headers['Access-Control-Allow-Origin'] == 'https://cirrus365.github.io'
+    assert cached.headers['X-Cache'] == 'HIT'
+    assert cached.headers['Access-Control-Allow-Origin'] == 'https://example.org'
+    assert blocked.headers['X-Cache'] == 'HIT'
+    assert 'Access-Control-Allow-Origin' not in blocked.headers
+    assert invalid.status_code == 400
+    assert invalid.headers['Access-Control-Allow-Origin'] == 'https://cirrus365.github.io'
+    assert all('Origin' in response.vary for response in (first, cached, blocked, invalid))
+
+
+def test_cors_configuration_and_preflight(client, monkeypatch):
+    monkeypatch.setenv('CORS_ALLOWED_ORIGINS', 'https://example.org')
+    path = '/api/v1/current?lat=0&lon=0&tz=UTC'
+    response = client.options(path, headers={
+        'Origin': 'https://example.org', 'Access-Control-Request-Method': 'GET',
+    })
+    assert response.headers['Access-Control-Allow-Origin'] == 'https://example.org'
+    assert 'GET' in response.headers['Access-Control-Allow-Methods']
+    monkeypatch.setenv('CORS_ALLOWED_ORIGINS', '')
+    assert 'Access-Control-Allow-Origin' not in client.get(
+        path, headers={'Origin': 'https://example.org'}).headers
+
+
+def test_cors_default_origin_and_unmatched_paths(client, monkeypatch):
+    monkeypatch.delenv('CORS_ALLOWED_ORIGINS', raising=False)
+    headers = {'Origin': 'https://cirrus365.github.io'}
+    missing = client.get('/api/v1/missing', headers=headers)
+    assert missing.status_code == 404
+    assert missing.headers['Access-Control-Allow-Origin'] == headers['Origin']
+    assert 'Access-Control-Allow-Origin' not in client.get('/health', headers=headers).headers
+    assert 'Access-Control-Allow-Origin' not in client.get('/api/v1/missing').headers
+
+
+def test_cors_does_not_bypass_origin_authentication(client, monkeypatch):
+    monkeypatch.setenv('RAPIDAPI_PROXY_SECRET', 'test-secret')
+    monkeypatch.setenv('CORS_ALLOWED_ORIGINS', 'https://cirrus365.github.io')
+    response = client.get('/api/v1/current?lat=0&lon=0', headers={
+        'Origin': 'https://cirrus365.github.io',
+    })
+    assert response.status_code == 403
+    assert response.headers['Access-Control-Allow-Origin'] == 'https://cirrus365.github.io'

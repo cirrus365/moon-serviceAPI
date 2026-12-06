@@ -68,8 +68,20 @@ For tests, install `pytest` in the environment and run `python -m pytest tests`.
 | `RAPIDAPI_AUTH_REQUIRED` | unset | Set to `true` to fail startup if the secret is missing |
 | `GEOCODER_DOMAIN` | `nominatim.openstreetmap.org` | Nominatim-compatible service hostname |
 | `GEOCODER_USER_AGENT` | `moon-service` | Geocoder identification |
+| `CORS_ALLOWED_ORIGINS` | `https://cirrus365.github.io` | Comma-separated browser origins allowed to read `/api/v1/` responses; set to an empty string to disable |
 
 The Dockerfile works with container platforms that supply a `PORT`. On Railway, set a healthcheck path of `/health`, configure the variables above, and start with a single worker. Test cold-start latency, the expensive endpoints, and peak memory against the free plan before switching live traffic. The healthcheck is unauthenticated and does not call the geocoder. Keep secrets in the platform's environment configuration, never in Git. The supplied `docker-compose.yml` references a published image; rebuilding this repository doesn't automatically update that image.
+
+### GitHub Pages dashboard
+
+The static dashboard in `docs/` queries the Moon Service at `https://moon-api.noip.at`. It offers city or coordinate searches for current conditions, upcoming events, distance, eclipses and RSS. To publish it:
+
+1. Push the changes to GitHub. In the repository's **Settings → Pages**, select **Deploy from a branch**, branch `main`, and folder `/docs`, then save. The expected address is `https://cirrus365.github.io/moon-serviceAPI/`.
+2. Deploy the updated API backend as well. If using the supplied Compose setup, build and publish the updated `cmos333/moon-service` image (or configure Compose to use your updated image), then pull and restart the service. Deploying the static page alone does not add CORS to the running backend.
+3. The default `CORS_ALLOWED_ORIGINS` allows `https://cirrus365.github.io`. For a different Pages account, a custom domain, or local development, configure the exact origins, including scheme and port, as a comma-separated list. For example: `CORS_ALLOWED_ORIGINS=https://cirrus365.github.io,http://localhost:8080`. The API sends `Vary: Origin` and applies the policy to both cached responses and errors. CORS only controls browser access; it is not authentication.
+4. To test locally, run `python -m http.server 8080 --directory docs` and visit `http://localhost:8080`. By default the page still calls the deployed API; add the local origin to the deployed API's CORS configuration, or edit `API_BASE` in `docs/app.js` to point at a local backend and configure that backend to allow the local origin.
+
+The dashboard calls the API directly without credentials. If `RAPIDAPI_PROXY_SECRET` is enabled, these requests will receive 403; use an appropriately authorized server-side gateway instead of putting the secret in the page. CORS does not bypass authentication.
 
 ### RapidAPI origin protection
 

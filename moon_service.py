@@ -43,7 +43,22 @@ def authenticate_and_check_cache():
 
 @app.after_request
 def cache_response(response):
-    return response_cache.store(response, local_day_bounds)
+    response = response_cache.store(response, local_day_bounds)
+    if request.path.startswith('/api/v1/'):
+        # CORS headers are applied after cache lookup/store, so one origin's
+        # headers are never reused for a different origin on a cache hit.
+        response.vary.add('Origin')
+        allowed_origins = {
+            origin.strip() for origin in os.environ.get(
+                'CORS_ALLOWED_ORIGINS', 'https://cirrus365.github.io').split(',')
+            if origin.strip()
+        }
+        origin = request.headers.get('Origin')
+        if origin in allowed_origins:
+            response.headers['Access-Control-Allow-Origin'] = origin
+            if request.method == 'OPTIONS':
+                response.headers['Access-Control-Allow-Methods'] = 'GET, HEAD, OPTIONS'
+    return response
 
 # Configure Flask to handle proxy headers for HTTPS
 app.config['PREFERRED_URL_SCHEME'] = 'https'

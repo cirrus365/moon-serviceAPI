@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b1020">
+  <meta name="description" content="Explore the Moon from wherever you are.">
+  <title>Moon Service · Your lunar outlook</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <div class="page">
+    <header class="header">
+      <a class="brand" href="./"><span class="brand-icon" aria-hidden="true">☾</span> MOON SERVICE</a>
+      <span class="header-note">A little closer to the sky</span>
+    </header>
+
+    <main>
+      <section class="intro">
+        <div class="eyebrow"><span class="dot"></span> YOUR LUNAR OUTLOOK</div>
+        <h1>Look up.<br><span>There’s more to see.</span></h1>
+        <p>Find out what the Moon is up to, wherever you are.</p>
+      </section>
+
+      <div class="layout">
+        <aside class="panel search-panel">
+          <div class="section-label">01 / YOUR VIEW</div>
+          <h2>Explore the Moon</h2>
+          <p class="muted">Choose a location and what you’d like to discover.</p>
+          <form id="query-form">
+            <fieldset class="location-type">
+              <legend>Location</legend>
+              <label><input type="radio" name="location-type" value="city" checked> City</label>
+              <label><input type="radio" name="location-type" value="coordinates"> Coordinates</label>
+            </fieldset>
+            <div id="city-fields">
+              <label for="city">City name</label>
+              <input id="city" name="city" type="text" value="London" maxlength="200" autocomplete="address-level2" required>
+            </div>
+            <div id="coordinate-fields" class="coordinates" hidden>
+              <div><label for="lat">Latitude</label><input id="lat" name="lat" type="number" min="-90" max="90" step="any" placeholder="51.5072" disabled></div>
+              <div><label for="lon">Longitude</label><input id="lon" name="lon" type="number" min="-180" max="180" step="any" placeholder="-0.1276" disabled></div>
+            </div>
+            <label for="timezone">Timezone <span class="optional">optional</span></label>
+            <input id="timezone" name="timezone" type="text" placeholder="e.g. Europe/London">
+            <p class="input-hint">Leave blank to detect automatically.</p>
+            <label for="endpoint">What would you like to see?</label>
+            <select id="endpoint" name="endpoint">
+              <option value="current">Current Moon</option>
+              <option value="next">Upcoming events</option>
+              <option value="distance">Distance &amp; apsides</option>
+              <option value="eclipses">Lunar eclipses</option>
+              <option value="rss">RSS feed</option>
+            </select>
+            <button id="submit" type="submit">Explore <span aria-hidden="true">↗</span></button>
+          </form>
+          <p class="attribution">City lookup data © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>.</p>
+        </aside>
+
+        <section class="results" aria-labelledby="results-title">
+          <div class="results-heading"><div><div class="section-label">02 / THE SKY ABOVE</div><h2 id="results-title">Your lunar outlook</h2></div><span class="sparkle" aria-hidden="true">✳</span></div>
+          <div id="status" class="status" role="status" aria-live="polite"></div>
+          <div id="empty" class="panel empty"><span class="empty-moon" aria-hidden="true">☾</span><h3>There’s a whole sky waiting.</h3><p>Choose a location and explore your lunar outlook.</p></div>
+          <div id="result-content" aria-live="polite"></div>
+          <details id="raw-details" class="raw panel" hidden><summary>View raw response</summary><pre id="raw-output"></pre></details>
+        </section>
+      </div>
+    </main>
+    <footer><span>MADE FOR MOON WATCHERS <span aria-hidden="true">✦</span></span><span>Powered by Moon Service API</span></footer>
+  </div>
+</body>
+</html>
